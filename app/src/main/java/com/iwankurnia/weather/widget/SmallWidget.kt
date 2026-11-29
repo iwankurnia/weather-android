@@ -47,32 +47,47 @@ class SmallWidget : GlanceAppWidget() {
 /** Type and spacing for the card layouts. */
 private class SmallScale(val label: TextUnit, val temperature: TextUnit, val icon: Dp, val padding: Dp, val showHighLow: Boolean)
 
-private val STANDARD = SmallScale(11.sp, 40.sp, 16.dp, 14.dp, showHighLow = false)
-private val ROOMY = SmallScale(13.sp, 56.sp, 20.dp, 18.dp, showHighLow = true)
+private val STANDARD = SmallScale(11.sp, 40.sp, 15.dp, 14.dp, showHighLow = false)
+private val ROOMY = SmallScale(13.sp, 56.sp, 18.dp, 18.dp, showHighLow = true)
 
 @Composable
-private fun SmallWidgetContent(state: WidgetState, style: WidgetTextStyle) {
+internal fun SmallWidgetContent(state: WidgetState, style: WidgetTextStyle) {
     val colours = widgetColours(style)
     val snapshot = state.snapshot ?: return Placeholder(state.placeholderText(), colours)
     val size = LocalSize.current
     when (smallLayoutFor(size.width.value, size.height.value)) {
-        SmallLayout.MINI -> SmallMini(snapshot, colours, showFeels = size.height.value >= 110f)
-        SmallLayout.ROW -> SmallRow(state, snapshot, colours)
+        SmallLayout.MINI -> SmallMini(
+            snapshot,
+            colours,
+            showIcon = smallMiniShowsIcon(size.height.value),
+            showFeels = size.height.value >= 110f,
+            narrow = size.width.value < 70f,
+        )
+        SmallLayout.ROW -> SmallRow(
+            state,
+            snapshot,
+            colours,
+            feelsAsPill = smallRowFeelsAsPill(size.width.value),
+            compact = isCompactRow(size.height.value),
+        )
         SmallLayout.STANDARD -> SmallCard(state, snapshot, colours, STANDARD)
         SmallLayout.ROOMY -> SmallCard(state, snapshot, colours, ROOMY)
     }
 }
 
-/** One cell wide: icon over temperature, plus "feels like" when there is height for it. */
+/**
+ * One cell wide: icon over temperature, plus "feels like" when there is height for it. Very
+ * small, it keeps just the temperature.
+ */
 @Composable
-private fun SmallMini(snapshot: WeatherSnapshot, colours: WidgetColours, showFeels: Boolean) {
+private fun SmallMini(snapshot: WeatherSnapshot, colours: WidgetColours, showIcon: Boolean, showFeels: Boolean, narrow: Boolean) {
     Column(
         modifier = GlanceModifier.widgetCard(colours, 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        WeatherIcon(snapshot, colours, 22.dp)
-        Text(formatDegrees(snapshot.now.temperatureC), style = textStyle(colours.text, 24.sp), maxLines = 1)
+        if (showIcon) WeatherIcon(snapshot, colours, 22.dp)
+        Text(formatDegrees(snapshot.now.temperatureC), style = textStyle(colours.text, if (narrow) 20.sp else 24.sp), maxLines = 1)
         if (showFeels) {
             Text(
                 "Feels ${formatDegrees(snapshot.now.feelsLikeC)}",
@@ -83,17 +98,31 @@ private fun SmallMini(snapshot: WeatherSnapshot, colours: WidgetColours, showFee
     }
 }
 
-/** One cell tall: icon and temperature, then "feels like" over the area (or the stale hint). */
+/**
+ * One cell tall: icon and temperature, then "feels like" over the area (or the stale hint).
+ * Narrow, "feels like" is plain text instead of a pill, so it can shorten rather than clip.
+ */
 @Composable
-private fun SmallRow(state: WidgetState, snapshot: WeatherSnapshot, colours: WidgetColours) {
-    Row(modifier = GlanceModifier.widgetCard(colours, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        WeatherIcon(snapshot, colours, 28.dp)
+private fun SmallRow(state: WidgetState, snapshot: WeatherSnapshot, colours: WidgetColours, feelsAsPill: Boolean, compact: Boolean) {
+    Row(
+        modifier = GlanceModifier.widgetCard(colours, horizontal = 12.dp, vertical = if (compact) 4.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WeatherIcon(snapshot, colours, if (compact) 20.dp else 26.dp)
         Spacer(GlanceModifier.width(6.dp))
-        Text(formatDegrees(snapshot.now.temperatureC), style = textStyle(colours.text, 30.sp), maxLines = 1)
+        Text(formatDegrees(snapshot.now.temperatureC), style = textStyle(colours.text, if (compact) 24.sp else 30.sp), maxLines = 1)
         Spacer(GlanceModifier.width(8.dp))
         Column(modifier = GlanceModifier.defaultWeight()) {
-            FeelsPill(snapshot, colours)
-            Spacer(GlanceModifier.height(3.dp))
+            if (feelsAsPill) {
+                FeelsPill(snapshot, colours)
+            } else {
+                Text(
+                    "Feels ${formatDegrees(snapshot.now.feelsLikeC)}",
+                    style = textStyle(colours.text, 11.sp, FontWeight.Medium),
+                    maxLines = 1,
+                )
+            }
+            Spacer(GlanceModifier.height(if (compact) 1.dp else 3.dp))
             val hint = state.staleHint()
             if (hint != null) {
                 StaleHint(hint, colours)

@@ -1,8 +1,10 @@
 package com.iwankurnia.weather.ui.main
 
+import androidx.annotation.DrawableRes
+import com.iwankurnia.weather.domain.RAIN_LIKELY_PCT
 import com.iwankurnia.weather.model.Condition
-import com.iwankurnia.weather.model.DataSource
 import com.iwankurnia.weather.model.WeatherSnapshot
+import com.iwankurnia.weather.ui.icons.weatherIconRes
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -21,14 +23,8 @@ private val dateFormat = DateTimeFormatter.ofPattern("EEEE, d MMMM", ukLocale)
 private val timeFormat = DateTimeFormatter.ofPattern("HH:mm", ukLocale)
 private val hourFormat = DateTimeFormatter.ofPattern("HH", ukLocale)
 
-/** BMKG times, sunrise and sunset are all in Jakarta time (WIB), whatever the phone's zone. */
-val JakartaZone: ZoneId = ZoneId.of("Asia/Jakarta")
-
-/** Whole degrees with a degree sign, for example "33°". Never shows "-0°". */
-fun formatTemperature(celsius: Double): String {
-    val whole = celsius.roundToInt()
-    return "${if (whole == 0) 0 else whole}°"
-}
+/** Whole degrees in the phone's unit with a degree sign, for example "33°". Never shows "-0°". */
+fun formatTemperature(celsius: Double): String = com.iwankurnia.weather.ui.degrees(celsius)
 
 /** "Sunday, 1 November". */
 fun formatDate(date: LocalDate): String = date.format(dateFormat)
@@ -112,22 +108,59 @@ fun useShowersIcon(condition: Condition, rainChancePct: Int?): Boolean =
     condition == Condition.RAIN && rainChancePct != null && rainChancePct < 70
 
 /**
+ * The condition a forecast pill or 10-day row draws. A dry code (clear, cloud, haze) whose chance
+ * of rain is at least [RAIN_LIKELY_PCT] draws rain, so the icons agree with the summary line's
+ * "Rain likely…", which uses the same threshold. Rain and storm codes are kept.
+ */
+fun forecastIconCondition(condition: Condition, rainChancePct: Int?): Condition = when {
+    condition == Condition.RAIN || condition == Condition.THUNDERSTORM -> condition
+    rainChancePct != null && rainChancePct >= RAIN_LIKELY_PCT -> Condition.RAIN
+    else -> condition
+}
+
+/**
+ * The icon of a forecast pill or 10-day row: [forecastIconCondition], with the sun or moon with
+ * showers for rain under 70%.
+ */
+@DrawableRes
+fun forecastIconRes(condition: Condition, isDay: Boolean, rainChancePct: Int?, onLight: Boolean = false): Int {
+    val shown = forecastIconCondition(condition, rainChancePct)
+    return weatherIconRes(shown, isDay, useShowersIcon(shown, rainChancePct), onLight)
+}
+
+/**
+ * The chance of rain on the "Now" pill, which repeats the hero. When the hero reports dry
+ * weather right now, a "likely" chance for the hour would contradict it beside the hero's dry
+ * icon, so it is left out; the next pills still show the rain coming.
+ */
+fun nowRainChancePct(nowCondition: Condition, hourRainChancePct: Int?): Int? {
+    val wet = nowCondition == Condition.RAIN || nowCondition == Condition.THUNDERSTORM
+    return if (!wet && hourRainChancePct != null && hourRainChancePct >= RAIN_LIKELY_PCT) null else hourRainChancePct
+}
+
+/**
  * The credits line at the bottom of the main screen, for example
- * "Updated 12:40 · Weather: BMKG · Open-Meteo.com · Air quality: WAQI".
- * BMKG is only credited when its data is used; WAQI names the originating agency when known.
+ * "Updated 12:40 · Weather: Open-Meteo.com · Observations: NOAA (WIHH) · Air quality: WAQI".
+ * The observations credit appears only when an airport report set "now"; WAQI names the
+ * originating agency when known. "Updated" is in the phone's own time.
  */
 fun creditsLine(snapshot: WeatherSnapshot, zone: ZoneId = ZoneId.systemDefault()): String {
-    val weather = when (snapshot.source) {
-        DataSource.BMKG -> "Weather: BMKG · Open-Meteo.com"
-        DataSource.OPEN_METEO -> "Weather: Open-Meteo.com"
-    }
+    val weather = together("Weather: Open-Meteo.com")
+    val observations = snapshot.observation?.let { together("Observations: NOAA (${it.stationId})") }
     val air = snapshot.air
     val airCredit = when {
         air == null -> null
-        air.modelled -> "Air quality: Open-Meteo (CAMS)"
-        air.attribution.isNullOrBlank() -> "Air quality: WAQI"
-        else -> "Air quality: WAQI, ${air.attribution}"
+        air.modelled -> together("Air quality: Open-Meteo (CAMS)")
+        air.attribution.isNullOrBlank() -> together("Air quality: WAQI")
+        // A long agency name may still wrap, but only after "Air quality: WAQI,".
+        else -> together("Air quality: WAQI,") + " " + air.attribution
     }
-    return listOfNotNull("Updated ${formatClock(snapshot.fetchedAt, zone)}", weather, airCredit)
-        .joinToString(" · ")
+    val updated = together("Updated ${formatClock(snapshot.fetchedAt, zone)}")
+    // The space before each dot is non-breaking too, so a line never starts with "·".
+    return listOfNotNull(updated, weather, observations, airCredit).joinToString("$NBSP· ")
 }
+
+private const val NBSP = '\u00A0'
+
+/** [text] with non-breaking spaces, so the credit never wraps in the middle. */
+private fun together(text: String): String = text.replace(' ', NBSP)

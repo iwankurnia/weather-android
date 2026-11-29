@@ -1,58 +1,43 @@
 package com.iwankurnia.weather.domain
 
-import com.iwankurnia.weather.data.source.BmkgForecast
-import com.iwankurnia.weather.data.source.BmkgStep
+import com.iwankurnia.weather.data.source.MetarParser
+import com.iwankurnia.weather.data.source.MetarReport
 import com.iwankurnia.weather.data.source.OmDay
 import com.iwankurnia.weather.data.source.OmHour
+import com.iwankurnia.weather.data.source.OmQuarter
 import com.iwankurnia.weather.data.source.OpenMeteoForecast
+import com.iwankurnia.weather.data.source.OpenMeteoParser
+import com.iwankurnia.weather.data.source.fixture
 import com.iwankurnia.weather.model.AirQuality
 import com.iwankurnia.weather.model.Condition
-import com.iwankurnia.weather.model.DataSource
 import com.iwankurnia.weather.model.Place
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class SnapshotMergerTest {
 
     private val today = LocalDate.of(2026, 11, 1)
-    private val place = Place("Kemayoran", -6.16, 106.85, "31.71.03.1001")
-    private val fetchedAt = Instant.parse("2026-11-01T04:30:00Z")
-    private val at1130 = today.atTime(11, 30)
+    private val jakarta = Place("Kemayoran", -6.16, 106.85, "Asia/Jakarta")
 
-    private fun at(dayOffset: Long, hour: Int): LocalDateTime =
-        today.plusDays(dayOffset).atTime(hour, 0)
+    /** 11:30 in Jakarta. */
+    private val fetchedAt = Instant.parse("2026-11-01T04:30:00Z")
+
+    private fun at(dayOffset: Long, hour: Int): LocalDateTime = today.plusDays(dayOffset).atTime(hour, 0)
 
     /**
-     * BMKG steps every 3 hours from 01:00 today for 3 days (24 steps).
-     * Temperatures cycle 26..33 through each day; [edit] overrides single steps.
+     * Hourly from yesterday 00:00 for 11 days, 30° (humidity 75%, dew point 24°) except 12:00
+     * today, which is 32°; ten days from today with sunrise 05:30 and sunset 17:45.
      */
-    private fun bmkg(edit: (BmkgStep) -> BmkgStep = { it }): BmkgForecast {
-        val steps = (0 until 24).map { i ->
-            edit(
-                BmkgStep(
-                    local = at(0, 1).plusHours(3L * i),
-                    temperatureC = 26.0 + (i % 8),
-                    humidityPct = 75,
-                    weatherCode = 1,
-                    windKmh = 10.0,
-                    windFromDeg = 90,
-                    rainMm = 0.0,
-                ),
-            )
-        }
-        return BmkgForecast("Kemayoran", "Kemayoran", -6.16, 106.85, steps)
-    }
-
-    /** Hourly Open-Meteo data from yesterday 00:00 to day 10 23:00, plus 11 daily rows from yesterday. */
     private fun om(
-        modelledUsAqi: Int? = null,
+        quarters: List<OmQuarter> = emptyList(),
         edit: (OmHour) -> OmHour = { it },
     ): OpenMeteoForecast {
         val first = at(-1, 0)
@@ -61,237 +46,223 @@ class SnapshotMergerTest {
             edit(
                 OmHour(
                     time = t,
-                    temperatureC = 27.0,
-                    apparentC = 30.0,
-                    humidityPct = 70,
+                    temperatureC = if (t == at(0, 12)) 32.0 else 30.0,
+                    apparentC = if (t == at(0, 12)) 35.0 else 33.0,
+                    humidityPct = 75,
                     weatherCode = 2,
-                    rainChancePct = t.hour * 2,
+                    condition = Condition.PARTLY_CLOUDY,
+                    rainChancePct = 10,
                     precipitationMm = 0.5,
                     visibilityM = 20_000.0,
-                    uvIndex = t.hour / 2.0,
-                    dewPointC = 24.0 + t.hour / 10.0,
-                    windKmh = 8.0,
-                    windFromDeg = 180,
-                    gustKmh = 10.0 + t.hour,
+                    uvIndex = 6.0,
+                    dewPointC = 24.0,
+                    windKmh = 10.0,
+                    windFromDeg = 90,
+                    gustKmh = 20.0,
                     isDay = t.hour in 6..17,
                 ),
             )
         }
-        val days = (0..10).map { i ->
+        val days = (0 until 10L).map { d ->
             OmDay(
-                date = today.plusDays(i - 1L),
-                lowC = 20.0 + i,
-                highC = 30.0 + i,
-                weatherCode = 3,
-                rainChancePct = 5 * i,
-                sunrise = LocalTime.of(5, 31),
-                sunset = LocalTime.of(17, 50),
+                today.plusDays(d), 25.0, 33.0, 80, Condition.RAIN, 70, 4.0 + d, 9.0,
+                LocalTime.of(5, 30), LocalTime.of(17, 45),
             )
         }
-        return OpenMeteoForecast(hours, days, modelledUsAqi)
+        return OpenMeteoForecast(
+            zoneId = "Asia/Jakarta",
+            hours = hours,
+            days = days,
+            modelledUsAqi = 163,
+            quarters = quarters,
+            hourlyAqi = mapOf(at(0, 12) to 140),
+        )
     }
 
-    @Test
-    fun merge_bmkgPrimary() {
-        val forecast = bmkg {
-            when (it.local) {
-                at(0, 10) -> it.copy(temperatureC = 30.0, humidityPct = 80, weatherCode = 61, windKmh = 12.0)
-                at(0, 13) -> it.copy(temperatureC = 33.0, humidityPct = 60, weatherCode = 3, windKmh = 20.0)
-                else -> it
-            }
-        }
-        val s = SnapshotMerger.merge(place, forecast, om(), null, at1130, fetchedAt)
+    private fun metar(
+        observedAt: Instant = Instant.parse("2026-11-01T04:00:00Z"),
+        temperatureC: Double = 33.0,
+        dewPointC: Double? = 25.0,
+        distanceKm: Double = 8.0,
+        condition: Condition? = Condition.CLOUDY,
+    ) = MetarReport(
+        "WIHH", "Jakarta/Halim", -6.27, 106.89, observedAt, temperatureC, dewPointC,
+        windFromDeg = 200, windKmh = 7.4, gustKmh = null, visibilityKm = 8.0, condition = condition, distanceKm = distanceKm,
+    )
 
-        assertEquals(DataSource.BMKG, s.source)
-        assertEquals(place, s.place)
-        assertEquals(fetchedAt, s.fetchedAt)
-        assertEquals(31.5, s.now.temperatureC, 1e-9)
-        assertEquals(70, s.now.humidityPct)
-        assertEquals(feelsLikeC(31.5, 70), s.now.feelsLikeC, 1e-9)
-        assertEquals(Condition.RAIN, s.now.condition)
-        assertEquals(12.0, s.now.windKmh, 1e-9)
+    private fun merge(
+        om: OpenMeteoForecast = om(),
+        metar: MetarReport? = null,
+        place: Place = jakarta,
+        at: Instant = fetchedAt,
+        air: AirQuality? = null,
+    ) = SnapshotMerger.merge(place, om, metar, air, at)
+
+    @Test
+    fun merge_withoutStation_nowIsTheBlendInterpolated() {
+        val s = merge()
+
+        // 11:30 sits halfway between 30° at 11:00 and 32° at 12:00.
+        assertEquals(31.0, s.now.temperatureC, 1e-9)
+        assertEquals(34.0, s.now.feelsLikeC, 1e-9)
+        assertEquals(75, s.now.humidityPct)
+        assertEquals(Condition.PARTLY_CLOUDY, s.now.condition)
+        assertEquals(10.0, s.now.windKmh, 1e-9)
         assertTrue(s.now.isDay)
-
-        assertEquals(8, s.steps.size)
-        assertEquals(at(0, 10), s.steps.first().time)
-        s.steps.zipWithNext().forEach { (a, b) -> assertEquals(a.time.plusHours(3), b.time) }
-        assertEquals(30.0, s.steps[0].temperatureC, 1e-9)
-        assertEquals(Condition.RAIN, s.steps[0].condition)
-        assertEquals(Condition.CLOUDY, s.steps[1].condition)
-        s.steps.forEach { assertEquals(it.time.hour * 2, it.rainChancePct) }
-
-        // The 10:00 rain step is still current at 11:30.
-        assertEquals("Rain likely now.", s.summary)
+        assertNull(s.observation)
     }
 
     @Test
-    fun merge_missingRainChance_staysNull() {
-        val weather = om { it.copy(rainChancePct = null) }.let { f ->
-            f.copy(days = f.days.map { it.copy(rainChancePct = null) })
-        }
-        for (forecast in listOf(bmkg(), null)) {
-            val s = SnapshotMerger.merge(place, forecast, weather, null, at1130, fetchedAt)
+    fun merge_freshNearbyStation_setsNowAndFadesOverThreeHours() {
+        // Station at 11:00 local says 33°, the models said 30°: 3° warmer.
+        val s = merge(metar = metar())
 
-            assertEquals(8, s.steps.size)
-            assertTrue(s.steps.all { it.rainChancePct == null })
-            assertEquals(10, s.days.size)
-            assertTrue(s.days.all { it.rainChancePct == null })
-        }
+        assertEquals(34.0, s.now.temperatureC, 1e-9) // 31 + 3
+        assertEquals(37.0, s.now.feelsLikeC, 1e-9) // 34 + 3
+        // Dew point 24 + 1 = 25 at 34° → humidity from the dew point.
+        assertEquals(relativeHumidityPct(34.0, 25.0), s.now.humidityPct)
+        assertEquals(Condition.CLOUDY, s.now.condition)
+        assertEquals(7.4, s.now.windKmh, 1e-9)
+        assertEquals(200, s.now.windFromDeg)
+        assertEquals("WIHH", s.observation?.stationId)
+
+        fun hour(h: Int) = s.hours.single { it.time == at(0, h) }
+        // 12:00 is half an hour ahead: 5/6 of the difference remains.
+        assertEquals(32.0 + 3.0 * (1 - 0.5 / 3), hour(12).temperatureC, 1e-9)
+        // 14:00 (2.5 h ahead): 1/6 remains; 15:00 (3.5 h): none.
+        assertEquals(30.0 + 3.0 * (1 - 2.5 / 3), hour(14).temperatureC, 1e-9)
+        assertEquals(30.0, hour(15).temperatureC, 1e-9)
+        // Hours already past are left as the models had them.
+        assertEquals(30.0, hour(10).temperatureC, 1e-9)
+        assertEquals(75, hour(10).humidityPct)
     }
 
     @Test
-    fun merge_nowConditionFromNearestStep() {
-        val forecast = bmkg {
-            when (it.local) {
-                at(0, 10) -> it.copy(temperatureC = 30.0, humidityPct = 80, weatherCode = 61)
-                at(0, 13) -> it.copy(temperatureC = 33.0, humidityPct = 60, weatherCode = 3)
-                else -> it
-            }
-        }
-        val early = SnapshotMerger.merge(place, forecast, om(), null, today.atTime(11, 0), fetchedAt)
-        val late = SnapshotMerger.merge(place, forecast, om(), null, today.atTime(12, 30), fetchedAt)
+    fun merge_staleOrDistantStation_isIgnored() {
+        val old = merge(metar = metar(observedAt = Instant.parse("2026-11-01T02:50:00Z")))
+        assertNull(old.observation)
+        assertEquals(31.0, old.now.temperatureC, 1e-9)
 
-        assertEquals(Condition.RAIN, early.now.condition)
-        assertEquals(Condition.CLOUDY, late.now.condition)
-        assertEquals(32.5, late.now.temperatureC, 1e-9)
+        val far = merge(metar = metar(distanceKm = 30.0))
+        assertNull(far.observation)
+
+        // Up to ten minutes "ahead" is clock skew and still used.
+        assertNotNull(merge(metar = metar(observedAt = Instant.parse("2026-11-01T04:35:00Z"))).observation)
     }
 
     @Test
-    fun merge_daysSplitBySource() {
-        val forecast = bmkg {
-            when (it.local) {
-                at(0, 7) -> it.copy(weatherCode = 3)
-                at(1, 13) -> it.copy(weatherCode = 95)
-                at(2, 10) -> it.copy(weatherCode = 61)
-                at(2, 16) -> it.copy(weatherCode = 5)
-                at(2, 22) -> it.copy(weatherCode = 95) // night, ignored for the day's condition
-                else -> it
-            }
-        }
-        val s = SnapshotMerger.merge(place, forecast, om(), null, at1130, fetchedAt)
+    fun merge_stationWithoutConditionOrDewPoint_keepsTheModels() {
+        val s = merge(metar = metar(condition = null, dewPointC = null))
+
+        assertEquals(Condition.PARTLY_CLOUDY, s.now.condition)
+        assertEquals(34.0, s.now.temperatureC, 1e-9)
+        assertEquals(relativeHumidityPct(34.0, 24.0), s.now.humidityPct)
+    }
+
+    @Test
+    fun merge_stepsAreHourlyFromNowAndTheFirstAgreesWithTheHero() {
+        val s = merge(metar = metar())
+
+        assertEquals(24, s.steps.size)
+        assertEquals(at(0, 11), s.steps.first().time)
+        assertEquals(at(1, 10), s.steps.last().time)
+        assertEquals(s.now.temperatureC, s.steps.first().temperatureC, 1e-9)
+        assertEquals(s.now.condition, s.steps.first().condition)
+        assertFalse(s.steps.single { it.time == at(0, 20) }.isDay)
+    }
+
+    @Test
+    fun merge_daysDetailsAndSeries() {
+        val s = merge()
 
         assertEquals(10, s.days.size)
-        assertEquals((0L..9L).map { today.plusDays(it) }, s.days.map { it.date })
-        assertEquals(List(3) { DataSource.BMKG } + List(7) { DataSource.OPEN_METEO }, s.days.map { it.source })
-
-        assertEquals(26.0, s.days[0].lowC, 1e-9)
-        assertEquals(33.0, s.days[0].highC, 1e-9)
-        assertEquals(26.0, s.todayLowC, 1e-9)
+        assertEquals(today, s.days.first().date)
+        assertEquals(4.0, s.days.first().rainMm!!, 1e-9)
+        assertEquals(9.0, s.days.first().uvMax!!, 1e-9)
+        assertEquals(LocalTime.of(17, 45), s.days.first().sunset)
         assertEquals(33.0, s.todayHighC, 1e-9)
+        assertEquals(25.0, s.todayLowC, 1e-9)
 
-        assertEquals(Condition.CLOUDY, s.days[0].condition)
-        assertEquals(Condition.THUNDERSTORM, s.days[1].condition)
-        assertEquals(Condition.RAIN, s.days[2].condition)
+        assertEquals(5.0, s.details.rainTomorrowMm!!, 1e-9)
+        assertEquals(24 * 0.5, s.details.rainLast24hMm!!, 1e-9)
+        assertEquals(6.0, s.details.uvIndex!!, 1e-9)
+        assertEquals(24.0, s.details.dewPointC!!, 1e-9)
+        assertEquals(LocalTime.of(5, 30), s.details.sunrise)
 
-        // Open-Meteo daily rows start yesterday, so today is index 1 there (5% per index).
-        assertEquals(listOf(5, 10, 15, 20, 25, 30, 35, 40, 45, 50), s.days.map { it.rainChancePct })
-
-        val day4 = s.days[3]
-        assertEquals(24.0, day4.lowC, 1e-9)
-        assertEquals(34.0, day4.highC, 1e-9)
-        assertEquals(Condition.CLOUDY, day4.condition)
+        assertEquals(11 * 24, s.hours.size)
+        assertEquals(140, s.hours.single { it.time == at(0, 12) }.usAqi)
+        assertNull(s.hours.single { it.time == at(0, 13) }.usAqi)
+        assertEquals(163, s.air?.usAqi)
+        assertTrue(s.air!!.modelled)
     }
 
     @Test
-    fun merge_details() {
-        val forecast = bmkg { if (it.local.toLocalDate() == today.plusDays(1)) it.copy(rainMm = 0.4) else it }
-        val weather = om { hour ->
-            when (hour.time) {
-                at(-1, 11), at(0, 12) -> hour.copy(precipitationMm = 100.0) // just outside the 24 hours
-                else -> hour
-            }
+    fun merge_todaysHighAndLowIncludeNow() {
+        val s = merge(metar = metar(temperatureC = 38.0))
+        assertEquals(s.now.temperatureC, s.todayHighC, 1e-9)
+    }
+
+    @Test
+    fun merge_stationAirBeatsTheModel() {
+        val station = AirQuality(156, "Jakarta Selatan", "Ministry of Environment", modelled = false)
+        assertEquals(station, merge(air = station).air)
+    }
+
+    @Test
+    fun merge_summaryPrefersTheNextRainLine() {
+        val dry = merge(om = om(edit = { it.copy(rainChancePct = 0) }))
+        assertEquals("Dry for the next few hours.", dry.summary)
+
+        val quarters = (0 until 12).map { i ->
+            OmQuarter(at(0, 11).plusMinutes(15L * i), if (i >= 4) 0.8 else 0.0)
         }
-        val d = SnapshotMerger.merge(place, forecast, weather, null, at1130, fetchedAt).details
-
-        assertEquals(3.2, d.rainTomorrowMm!!, 1e-9)
-        assertEquals(12.0, d.rainLast24hMm!!, 1e-9)
-        assertEquals(5.5, d.uvIndex!!, 1e-9)
-        assertEquals(25.1, d.dewPointC!!, 1e-9)
-        assertEquals(21.0, d.gustKmh!!, 1e-9)
-        assertEquals(LocalTime.of(5, 31), d.sunrise)
-        assertEquals(LocalTime.of(17, 50), d.sunset)
+        // Rain from 12:00, now 11:30.
+        assertEquals("Rain starting in about 30 minutes.", merge(om = om(quarters)).summary)
     }
 
     @Test
-    fun merge_fallbackOpenMeteo() {
-        val weather = om { hour ->
-            when (hour.time) {
-                at(0, 11) -> hour.copy(apparentC = 41.0, temperatureC = 34.0, weatherCode = 61)
-                at(0, 14) -> hour.copy(weatherCode = 3, visibilityM = 3000.0, precipitationMm = 0.0)
-                else -> hour
-            }
-        }
-        for (bmkg in listOf(null, bmkg().copy(steps = emptyList()))) {
-            val s = SnapshotMerger.merge(place, bmkg, weather, null, at1130, fetchedAt)
+    fun merge_usesThePlacesTimeZone() {
+        // The same instant is 13:30 in Tokyo and 04:30 in London.
+        val tokyo = merge(place = jakarta.copy(zoneId = "Asia/Tokyo"))
+        assertEquals(at(0, 13), tokyo.steps.first().time)
 
-            assertEquals(DataSource.OPEN_METEO, s.source)
-            assertEquals(34.0, s.now.temperatureC, 1e-9)
-            assertEquals(41.0, s.now.feelsLikeC, 1e-9)
-            assertEquals(Condition.RAIN, s.now.condition)
-
-            assertEquals(8, s.steps.size)
-            assertEquals(at(0, 11), s.steps.first().time)
-            s.steps.zipWithNext().forEach { (a, b) -> assertEquals(a.time.plusHours(3), b.time) }
-            assertEquals(Condition.RAIN, s.steps[0].condition)
-            assertEquals(Condition.HAZE, s.steps[1].condition)
-            assertEquals(Condition.PARTLY_CLOUDY, s.steps[2].condition)
-            s.steps.forEach { assertEquals(it.time.hour * 2, it.rainChancePct) }
-
-            assertEquals(10, s.days.size)
-            assertEquals(today, s.days.first().date)
-            assertTrue(s.days.all { it.source == DataSource.OPEN_METEO })
-            assertEquals(21.0, s.todayLowC, 1e-9)
-            assertEquals(31.0, s.todayHighC, 1e-9)
-            assertEquals("Rain likely now.", s.summary)
-        }
+        val london = merge(place = jakarta.copy(zoneId = "Europe/London"))
+        assertEquals(at(0, 4), london.steps.first().time)
+        assertFalse(london.now.isDay)
     }
 
     @Test
-    fun merge_nowIsLastStep_noCrash() {
-        val now = at(2, 23).plusMinutes(30)
-        val s = SnapshotMerger.merge(place, bmkg(), om(), null, now, fetchedAt)
-
-        assertEquals(DataSource.BMKG, s.source)
-        assertEquals(33.0, s.now.temperatureC, 1e-9)
-        assertEquals(1, s.steps.size)
-        assertEquals(at(2, 22), s.steps.single().time)
-        assertEquals(26.0, s.todayLowC, 1e-9)
-        assertEquals(33.0, s.todayHighC, 1e-9)
-        assertEquals(today.plusDays(2), s.days.first().date)
-        assertEquals(DataSource.BMKG, s.days.first().source)
-        assertTrue(s.days.drop(1).all { it.source == DataSource.OPEN_METEO })
-    }
-
-    @Test
-    fun merge_nowBeforeFirstStep_usesFirstStep() {
-        val s = SnapshotMerger.merge(place, bmkg(), om(), null, today.atTime(0, 30), fetchedAt)
-
-        assertEquals(26.0, s.now.temperatureC, 1e-9)
-        assertEquals(at(0, 1), s.steps.first().time)
-        assertEquals(8, s.steps.size)
-    }
-
-    @Test
-    fun merge_isDay_usesSunriseSunset() {
-        val base = bmkg().steps.first()
-        val forecast = bmkg().copy(
-            steps = listOf(5, 6, 17, 18).map { base.copy(local = at(0, it)) },
-        )
-        val s = SnapshotMerger.merge(place, forecast, om(), null, at(0, 5), fetchedAt)
-
-        assertEquals(listOf(false, true, true, false), s.steps.map { it.isDay })
+    fun merge_lateEveningCrossesMidnight() {
+        // 23:30 local: the row runs into tomorrow and "today" is still today.
+        val s = merge(at = Instant.parse("2026-11-01T16:30:00Z"))
+        assertEquals(at(0, 23), s.steps.first().time)
+        assertEquals(at(1, 0), s.steps[1].time)
+        assertEquals(today, s.days.first().date)
         assertFalse(s.now.isDay)
     }
 
     @Test
-    fun merge_airFallback() {
-        val modelled = SnapshotMerger.merge(place, bmkg(), om(modelledUsAqi = 163), null, at1130, fetchedAt)
-        assertEquals(AirQuality(163, null, "Open-Meteo (CAMS)", modelled = true), modelled.air)
+    fun merge_realJakartaResponses() {
+        val om = OpenMeteoParser.parse(fixture("openmeteo_multi_jakarta.json"), fixture("openmeteo_air_hourly.json"))
+        val metar = MetarParser.nearest(fixture("metar_jakarta.json"), -6.2088, 106.8456, METAR_MAX_KM)
+        // 23:20 in Jakarta, 20 minutes after Halim's 16:00Z report.
+        val s = SnapshotMerger.merge(
+            Place("Menteng", -6.2088, 106.8456, om.zoneId), om, metar, null, Instant.parse("2026-11-29T16:20:00Z"),
+        )
 
-        val station = AirQuality(87, "Jakarta Central", "Jakarta EPA", modelled = false)
-        val real = SnapshotMerger.merge(place, bmkg(), om(modelledUsAqi = 163), station, at1130, fetchedAt)
-        assertEquals(station, real.air)
+        assertEquals("WIHH", s.observation?.stationId)
+        assertEquals(LocalDateTime.of(2026, 11, 29, 23, 0), s.steps.first().time)
+        assertFalse(s.now.isDay)
+        // Halim said 26° and 89%; the corrected "now" must stay close to that.
+        assertEquals(26.0, s.now.temperatureC, 1.0)
+        assertEquals(89.0, s.now.humidityPct.toDouble(), 4.0)
+        assertEquals(Condition.CLEAR, s.now.condition)
+        assertEquals(10, s.days.size)
+        assertEquals(150, s.air?.usAqi)
+    }
 
-        assertNull(SnapshotMerger.merge(place, bmkg(), om(), null, at1130, fetchedAt).air)
+    @Test(expected = IllegalArgumentException::class)
+    fun merge_noHours_throws() {
+        merge(om = om().copy(hours = emptyList()))
     }
 }

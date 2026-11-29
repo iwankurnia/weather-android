@@ -64,36 +64,50 @@ private class LargeScale(
     val showSummary: Boolean,
 )
 
-private val NARROW = LargeScale(30f, 11f, 28.sp, 24.dp, 11.sp, 14.dp, showToday = false, showSummary = false)
-private val STANDARD = LargeScale(38f, 12f, 34.sp, 30.dp, 11.sp, 16.dp, showToday = true, showSummary = false)
-private val ROOMY = LargeScale(52f, 14f, 46.sp, 40.dp, 13.sp, 20.dp, showToday = true, showSummary = true)
+private val NARROW = LargeScale(30f, 11f, 28.sp, 22.dp, 11.sp, 14.dp, showToday = false, showSummary = false)
+private val STANDARD = LargeScale(38f, 12f, 34.sp, 28.dp, 11.sp, 16.dp, showToday = true, showSummary = false)
+private val ROOMY = LargeScale(52f, 14f, 46.sp, 36.dp, 13.sp, 20.dp, showToday = true, showSummary = true)
 
 @Composable
-private fun LargeWidgetContent(state: WidgetState, style: WidgetTextStyle) {
+internal fun LargeWidgetContent(state: WidgetState, style: WidgetTextStyle) {
     val colours = widgetColours(style)
     val snapshot = state.snapshot ?: return Placeholder(state.placeholderText(), colours)
     val size = LocalSize.current
     when (largeLayoutFor(size.width.value, size.height.value)) {
-        LargeLayout.ROW -> LargeRow(snapshot, style, colours)
+        LargeLayout.ROW -> LargeRow(
+            snapshot,
+            style,
+            colours,
+            showFeels = largeRowShowsFeels(size.width.value),
+            compact = isCompactRow(size.height.value),
+        )
         LargeLayout.NARROW -> LargeCard(state, snapshot, style, colours, NARROW)
         LargeLayout.STANDARD -> LargeCard(state, snapshot, style, colours, STANDARD)
         LargeLayout.ROOMY -> LargeCard(state, snapshot, style, colours, ROOMY)
     }
 }
 
-/** 4×1: time on the left; icon, temperature and "feels like" on the right. */
+/**
+ * 4×1: time on the left; icon, temperature and "feels like" on the right. Narrower, the pill
+ * goes; shorter, the type and padding tighten.
+ */
 @Composable
-private fun LargeRow(snapshot: WeatherSnapshot, style: WidgetTextStyle, colours: WidgetColours) {
-    Row(modifier = GlanceModifier.widgetCard(colours, 14.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun LargeRow(snapshot: WeatherSnapshot, style: WidgetTextStyle, colours: WidgetColours, showFeels: Boolean, compact: Boolean) {
+    Row(
+        modifier = GlanceModifier.widgetCard(colours, horizontal = 14.dp, vertical = if (compact) 4.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         AndroidRemoteViews(
-            remoteViews = clockViews(LocalContext.current, style, colours, timeSp = 30f, dateSp = 0f),
+            remoteViews = clockViews(LocalContext.current, style, colours, timeSp = if (compact) 24f else 30f, dateSp = 0f),
             modifier = GlanceModifier.defaultWeight(),
         )
-        WeatherIcon(snapshot, colours, 26.dp)
+        WeatherIcon(snapshot, colours, if (compact) 20.dp else 24.dp)
         Spacer(GlanceModifier.width(4.dp))
-        Text(formatDegrees(snapshot.now.temperatureC), style = textStyle(colours.text, 30.sp), maxLines = 1)
-        Spacer(GlanceModifier.width(8.dp))
-        FeelsPill(snapshot, colours)
+        Text(formatDegrees(snapshot.now.temperatureC), style = textStyle(colours.text, if (compact) 24.sp else 30.sp), maxLines = 1)
+        if (showFeels) {
+            Spacer(GlanceModifier.width(8.dp))
+            FeelsPill(snapshot, colours)
+        }
     }
 }
 

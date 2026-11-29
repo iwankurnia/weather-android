@@ -40,4 +40,14 @@ class HeatIndexTest {
             }
         }
     }
+
+    @Test
+    fun relativeHumidity_fromDewPoint() {
+        // Jakarta's airport report: 26° with a dew point of 24° → about 89%.
+        assertEquals(89, relativeHumidityPct(26.0, 24.0))
+        // London: 10° with a dew point of 7° → about 82%.
+        assertEquals(82, relativeHumidityPct(10.0, 7.0))
+        assertEquals(100, relativeHumidityPct(20.0, 20.0))
+        assertEquals(100, relativeHumidityPct(20.0, 21.0))
+    }
 }

@@ -47,13 +47,17 @@ internal fun pingPong(timeMs: Long, halfPeriodMs: Long, easing: Easing): Float {
     return easing.transform(leg.toFloat() / halfPeriodMs)
 }
 
-/** The sun glowing off the top-right corner, pulsing every 4 s (`.sun`). */
+/**
+ * The sun glowing near the top-right corner, pulsing every 4 s (`.sun`). It sits below the top
+ * bar ([topInset] is the status bar's height in px), so the refresh and Places buttons and the
+ * status bar icons never sit on its bright core.
+ */
 @Composable
-internal fun SunGlow(clock: LongState, opacity: Float = 1f) {
+internal fun SunGlow(clock: LongState, opacity: Float = 1f, topInset: Float = 0f) {
     Spacer(
         Modifier.fillMaxSize().drawWithCache {
-            val radius = 110.dp.toPx()
-            val centre = Offset(size.width - 40.dp.toPx(), 40.dp.toPx())
+            val radius = 96.dp.toPx()
+            val centre = Offset(size.width - 48.dp.toPx(), topInset + 112.dp.toPx())
             // `radial-gradient(circle, …)` defaults to farthest-corner: √2 × the radius of the box.
             val brush = Brush.radialGradient(
                 0f to Color(0xFFFFFBE0),
@@ -104,13 +108,16 @@ internal fun StarField(clock: LongState, opacity: Float = 1f) {
     )
 }
 
-/** A pale crescent near the top right (`.moon`: a box shadow peeking out from its own circle). */
+/**
+ * A pale crescent near the top right (`.moon`: a box shadow peeking out from its own circle),
+ * just below and left of the top bar's buttons; [topInset] is the status bar's height in px.
+ */
 @Composable
-internal fun Moon() {
+internal fun Moon(topInset: Float = 0f) {
     Spacer(
         Modifier.fillMaxSize().drawWithCache {
             val r = 20.dp.toPx()
-            val body = Offset(size.width - 30.dp.toPx() - r, 60.dp.toPx() + r)
+            val body = Offset(size.width - 92.dp.toPx(), topInset + 92.dp.toPx())
             val lit = Offset(body.x - 10.dp.toPx(), body.y + 7.dp.toPx())
             val cutOut = Path().apply { addOval(Rect(body, r)) }
             onDrawBehind {

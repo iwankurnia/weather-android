@@ -9,6 +9,9 @@ import android.content.Context
 interface WeatherRepositoryProvider {
     val weatherRepository: WeatherRepository
     val snapshotCache: SnapshotCache
+
+    /** The saved places and which one was shown last; the widgets follow that place. */
+    val placesStore: PlacesStore
 }
 
 /** The app's provider, or null when the Application doesn't implement it (not wired yet). */

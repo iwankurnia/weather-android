@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+  <title>Concept 2 Heat haze: background</title>
+  <defs><linearGradient id="c2-sky" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="108"><stop offset="0" stop-color="#F4F8FF"/><stop offset="1" stop-color="#D3E4FA"/></linearGradient></defs>
+  <path d="M0,0H108V108H0Z" fill="url(#c2-sky)"/>
+</svg>

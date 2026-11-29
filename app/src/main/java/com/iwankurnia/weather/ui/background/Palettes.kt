@@ -40,7 +40,8 @@ internal fun skyGradient(condition: Condition, isDay: Boolean): SkyGradient = if
 
 /** Light cards with navy text: the `.day` theme in the mockups (clear and partly cloudy days). */
 private val BlueDay = CardColours(
-    surface = Color(0xEDF4F8FF), // rgba(244,248,255,.93)
+    // Solid, so nothing in the sky shows through: rgba(244,248,255,.93) over the clear-day sky.
+    surface = Color(0xFFEBF2FC),
     onSurface = Color(0xFF0F2A4A),
     subtle = Color(0xFF45607F),
     primary = Color(0xFF1F5FAE),
@@ -52,7 +53,7 @@ private val BlueDay = CardColours(
 
 /** Grey-blue cards for cloudy days (`.cloudy-d` override). */
 private val GreyDay = BlueDay.copy(
-    surface = Color(0xEDF6F7FA), // rgba(246,247,250,.93)
+    surface = Color(0xFFEFF1F5), // rgba(246,247,250,.93) over the cloudy-day sky, made solid
     onSurface = Color(0xFF1D2530),
     subtle = Color(0xFF4D5866),
     primary = Color(0xFF3D5A80),
@@ -61,7 +62,7 @@ private val GreyDay = BlueDay.copy(
 )
 
 /** Rain and storm days use the falling-rain card surface (`.rx.rain-d`, `.rx.storm-d`). */
-private val WetDay = GreyDay.copy(surface = Color(0xEBF0F3F7)) // rgba(240,243,247,.92)
+private val WetDay = GreyDay.copy(surface = Color(0xFFE4E8EE)) // rgba(240,243,247,.92) over the rain sky, made solid
 
 /** Haze by day keeps the grey surface with warm accents (`.haze-d`). */
 private val HazeDay = GreyDay.copy(
@@ -72,7 +73,8 @@ private val HazeDay = GreyDay.copy(
 
 /** Dark navy cards with light text: the `.night` theme, shared by every night sky. */
 private val Night = CardColours(
-    surface = Color(0xE61C2234), // rgba(28,34,52,.9)
+    // Solid, so the moon and stars never ghost through: rgba(28,34,52,.9) over the night sky.
+    surface = Color(0xFF1D2337),
     onSurface = Color(0xFFE4E9F5),
     subtle = Color(0xFF9FADC4),
     primary = Color(0xFFA9C7FF),
@@ -92,4 +94,36 @@ fun cardTint(condition: Condition, isDay: Boolean): CardColours = if (!isDay) {
         Condition.RAIN, Condition.THUNDERSTORM -> WetDay
         Condition.HAZE -> HazeDay
     }
+}
+
+/** Which system-bar icons suit the sky: dark icons on a bright sky, light ones on a dark sky. */
+data class BarIcons(val darkStatusIcons: Boolean, val darkNavigationIcons: Boolean)
+
+/**
+ * The system-bar icons for the sky of [condition] by day or night: the status bar sits on the top
+ * of the sky gradient and the navigation bar on its bottom, so each follows its own end.
+ */
+fun skyBarIcons(condition: Condition, isDay: Boolean): BarIcons {
+    val sky = skyGradient(condition, isDay)
+    return BarIcons(prefersDarkIcons(sky.top), prefersDarkIcons(sky.bottom))
+}
+
+/**
+ * True when dark icons have more contrast on [background] than light ones (WCAG contrast ratio
+ * against black and against white).
+ */
+fun prefersDarkIcons(background: Color): Boolean {
+    val l = relativeLuminance(background)
+    val againstWhite = 1.05 / (l + 0.05)
+    val againstBlack = (l + 0.05) / 0.05
+    return againstBlack > againstWhite
+}
+
+/** WCAG relative luminance of an sRGB colour, ignoring alpha. */
+internal fun relativeLuminance(colour: Color): Double {
+    fun channel(c: Float): Double {
+        val v = c.toDouble()
+        return if (v <= 0.04045) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * channel(colour.red) + 0.7152 * channel(colour.green) + 0.0722 * channel(colour.blue)
 }

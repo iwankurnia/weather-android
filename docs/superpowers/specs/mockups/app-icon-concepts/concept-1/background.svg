@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+  <title>Concept 1 Cookie sun: background</title>
+  <defs><linearGradient id="c1-sky" gradientUnits="userSpaceOnUse" x1="30" y1="0" x2="78" y2="108"><stop offset="0" stop-color="#3D8FE0"/><stop offset="1" stop-color="#8CC8F5"/></linearGradient></defs>
+  <path d="M0,0H108V108H0Z" fill="url(#c1-sky)"/>
+</svg>

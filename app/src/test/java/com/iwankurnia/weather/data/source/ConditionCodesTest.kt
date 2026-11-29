@@ -6,28 +6,6 @@ import org.junit.Test
 
 class ConditionCodesTest {
     @Test
-    fun conditionCodes_bmkgTable() {
-        val table = mapOf(
-            0 to Condition.CLEAR,
-            1 to Condition.PARTLY_CLOUDY,
-            2 to Condition.PARTLY_CLOUDY,
-            3 to Condition.CLOUDY,
-            4 to Condition.CLOUDY,
-            5 to Condition.HAZE,
-            10 to Condition.HAZE,
-            45 to Condition.HAZE,
-            60 to Condition.RAIN,
-            61 to Condition.RAIN,
-            63 to Condition.RAIN,
-            80 to Condition.RAIN,
-            95 to Condition.THUNDERSTORM,
-            97 to Condition.THUNDERSTORM,
-            999 to Condition.CLOUDY,
-        )
-        table.forEach { (code, expected) -> assertEquals("BMKG $code", expected, bmkgCondition(code)) }
-    }
-
-    @Test
     fun conditionCodes_wmoTable() {
         val clearSky = 10_000.0
         val expectations = buildMap {
@@ -60,5 +38,42 @@ class ConditionCodesTest {
         assertEquals(Condition.RAIN, wmoCondition(61, 2000.0, raining = false))
         assertEquals(Condition.CLOUDY, wmoCondition(3, 5000.0, raining = false))
         assertEquals(Condition.CLOUDY, wmoCondition(3, null, raining = false))
+    }
+
+    @Test
+    fun conditionCodes_metarWeatherWinsOverCloud() {
+        assertEquals(Condition.THUNDERSTORM, metarCondition("TSRA", "BKN", 8.0))
+        assertEquals(Condition.THUNDERSTORM, metarCondition("-TSRA BR", "SCT", 3.0))
+        assertEquals(Condition.RAIN, metarCondition("-RA", "FEW", 10.0))
+        assertEquals(Condition.RAIN, metarCondition("SHRA", "SCT", 10.0))
+        assertEquals(Condition.RAIN, metarCondition("DZ", "OVC", 10.0))
+        assertEquals(Condition.HAZE, metarCondition("HZ", "FEW", 6.0))
+        assertEquals(Condition.HAZE, metarCondition("BR", "SCT", 4.0))
+        assertEquals(Condition.CLOUDY, metarCondition("-SN", "OVC", 3.0))
+    }
+
+    @Test
+    fun conditionCodes_metarVicinityIsIgnored() {
+        assertEquals(Condition.PARTLY_CLOUDY, metarCondition("VCSH", "SCT", 10.0))
+        assertEquals(Condition.CLEAR, metarCondition("VCTS", "FEW", 10.0))
+    }
+
+    @Test
+    fun conditionCodes_metarCloudCover() {
+        listOf("SKC", "CLR", "NSC", "NCD", "CAVOK", "FEW").forEach {
+            assertEquals(it, Condition.CLEAR, metarCondition(null, it, 10.0))
+        }
+        assertEquals(Condition.PARTLY_CLOUDY, metarCondition(null, "SCT", 10.0))
+        assertEquals(Condition.CLOUDY, metarCondition(null, "BKN", 10.0))
+        assertEquals(Condition.CLOUDY, metarCondition("", "OVC", 10.0))
+    }
+
+    @Test
+    fun conditionCodes_metarLowVisibilityDry_isHaze_andNothingKnown_isNull() {
+        // Jakarta often reports 4–5 km in haze without a weather group.
+        assertEquals(Condition.HAZE, metarCondition(null, "FEW", 4.0))
+        assertEquals(Condition.CLEAR, metarCondition(null, "FEW", 8.0))
+        assertEquals(null, metarCondition(null, null, null))
+        assertEquals(null, metarCondition(null, "OVX?", 10.0))
     }
 }

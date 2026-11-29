@@ -1,6 +1,7 @@
 package com.iwankurnia.weather.ui.main
 
 import com.iwankurnia.weather.data.LoadResult
+import com.iwankurnia.weather.data.PlaceTarget
 import com.iwankurnia.weather.data.WeatherRepository
 import com.iwankurnia.weather.model.SampleData
 import com.iwankurnia.weather.model.WeatherSnapshot
@@ -32,13 +33,13 @@ class MainViewModelTest {
         /** When set, [load] waits for it, so a test can look at the state mid-load. */
         var gate: CompletableDeferred<Unit>? = null
 
-        override suspend fun load(forceRefresh: Boolean): LoadResult {
+        override suspend fun load(target: PlaceTarget, forceRefresh: Boolean): LoadResult {
             forceFlags += forceRefresh
             gate?.await()
             return next
         }
 
-        override suspend fun cached(): WeatherSnapshot? = cache
+        override suspend fun cached(target: PlaceTarget): WeatherSnapshot? = cache
     }
 
     @Before
@@ -107,8 +108,8 @@ class MainViewModelTest {
     @Test
     fun viewModel_repositoryThrows_showsError() = runTest(dispatcher) {
         val vm = MainViewModel(object : WeatherRepository {
-            override suspend fun load(forceRefresh: Boolean): LoadResult = error("kaput")
-            override suspend fun cached(): WeatherSnapshot? = null
+            override suspend fun load(target: PlaceTarget, forceRefresh: Boolean): LoadResult = error("kaput")
+            override suspend fun cached(target: PlaceTarget): WeatherSnapshot? = null
         })
         vm.refresh(false)
         advanceUntilIdle()
@@ -187,5 +188,44 @@ class MainViewModelTest {
         repo.gate!!.complete(Unit)
         advanceUntilIdle()
         assertEquals(MainUiState.LocationUnavailable, vm.state.value)
+    }
+
+    @Test
+    fun locationBanner_onlyOverWeatherWithoutAccess() {
+        assertTrue(locationBannerFor(MainUiState.Ready(snapshot, null), locationAllowed = false))
+        assertTrue(locationBannerFor(MainUiState.Ready(snapshot, snapshot.fetchedAt), locationAllowed = false))
+        assertFalse(locationBannerFor(MainUiState.Ready(snapshot, null), locationAllowed = true))
+        assertFalse(locationBannerFor(MainUiState.LocationDenied, locationAllowed = false))
+        assertFalse(locationBannerFor(MainUiState.Loading, locationAllowed = false))
+        assertFalse(locationBannerFor(MainUiState.Error("x"), locationAllowed = false))
+    }
+
+    @Test
+    fun viewModel_tryAgainWithoutAccessShowsLastKnownPlaceWithBanner() = runTest(dispatcher) {
+        // Refused before: the repository falls back to the last known place.
+        val vm = MainViewModel(FakeRepository(LoadResult.Fresh(snapshot)))
+        vm.start(hasLocation = false, locationAsked = true)
+        advanceUntilIdle()
+        assertEquals(MainUiState.LocationDenied, vm.state.value)
+        assertFalse(vm.locationOff.value)
+
+        vm.refresh(force = true)
+        advanceUntilIdle()
+        assertEquals(MainUiState.Ready(snapshot, staleSince = null), vm.state.value)
+        assertTrue(vm.locationOff.value)
+
+        // Allowed again (back from settings): the banner goes.
+        vm.onLocationPermission(true)
+        advanceUntilIdle()
+        assertFalse(vm.locationOff.value)
+    }
+
+    @Test
+    fun viewModel_noBannerWithAccess() = runTest(dispatcher) {
+        val vm = MainViewModel(FakeRepository(LoadResult.Fresh(snapshot)))
+        vm.start(hasLocation = true, locationAsked = true)
+        advanceUntilIdle()
+        assertEquals(MainUiState.Ready(snapshot, staleSince = null), vm.state.value)
+        assertFalse(vm.locationOff.value)
     }
 }

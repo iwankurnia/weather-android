@@ -1,23 +1,31 @@
 package com.iwankurnia.weather.model
 
+import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /** The six background and icon families. Temperature never changes which one is used. */
 enum class Condition { CLEAR, PARTLY_CLOUDY, CLOUDY, RAIN, THUNDERSTORM, HAZE }
-
-/** Where the forecast in a snapshot (or one day of it) came from. */
-enum class DataSource { BMKG, OPEN_METEO }
 
 data class Place(
     val areaName: String,
     val latitude: Double,
     val longitude: Double,
-    /** BMKG adm4 code of the nearest kelurahan, or null when outside coverage. */
-    val kelurahanCode: String?,
-)
+    /** IANA time zone of the place (from Open-Meteo `timezone=auto`), e.g. "Asia/Tokyo". */
+    val zoneId: String,
+) {
+    /** The place's zone; UTC if [zoneId] is not a zone this phone knows. */
+    val zone: ZoneId
+        get() = try {
+            ZoneId.of(zoneId)
+        } catch (e: DateTimeException) {
+            ZoneOffset.UTC
+        }
+}
 
 data class Now(
     val temperatureC: Double,
@@ -29,7 +37,7 @@ data class Now(
     val isDay: Boolean,
 )
 
-/** One pill in the forecast row: BMKG 3-hour steps, or every third Open-Meteo hour as a fallback. */
+/** One pill in the forecast row: one hour, starting with the current one. */
 data class ForecastStep(
     val time: LocalDateTime,
     val temperatureC: Double,
@@ -38,13 +46,35 @@ data class ForecastStep(
     val rainChancePct: Int?,
 )
 
+/** One hour of the blended forecast, in the place's local time; feeds the detail sheets. */
+data class HourForecast(
+    val time: LocalDateTime,
+    val temperatureC: Double,
+    val feelsLikeC: Double,
+    val humidityPct: Int,
+    val dewPointC: Double,
+    val condition: Condition,
+    val isDay: Boolean,
+    val rainChancePct: Int?,
+    val rainMm: Double,
+    val uvIndex: Double?,
+    val windKmh: Double,
+    val windFromDeg: Int,
+    val gustKmh: Double?,
+    /** Modelled US AQI for the hour (CAMS, about five days ahead), when known. */
+    val usAqi: Int? = null,
+)
+
 data class DayForecast(
     val date: LocalDate,
     val lowC: Double,
     val highC: Double,
     val condition: Condition,
     val rainChancePct: Int?,
-    val source: DataSource,
+    val rainMm: Double? = null,
+    val uvMax: Double? = null,
+    val sunrise: LocalTime? = null,
+    val sunset: LocalTime? = null,
 )
 
 data class AirQuality(
@@ -67,6 +97,15 @@ data class Details(
     val sunset: LocalTime,
 )
 
+/** The airport report that set "now", for the credits line. */
+data class Observation(
+    /** ICAO code, e.g. "WIHH". */
+    val stationId: String,
+    val stationName: String?,
+    val observedAt: Instant,
+    val distanceKm: Double,
+)
+
 /** Everything the main screen and the widgets show. Built only by SnapshotMerger. */
 data class WeatherSnapshot(
     val place: Place,
@@ -78,6 +117,9 @@ data class WeatherSnapshot(
     val details: Details,
     val air: AirQuality?,
     val summary: String,
-    val source: DataSource,
     val fetchedAt: Instant,
+    /** Hourly from the start of yesterday to the end of the forecast; empty in older caches. */
+    val hours: List<HourForecast> = emptyList(),
+    /** The airport report used for "now", or null when the models alone set it. */
+    val observation: Observation? = null,
 )

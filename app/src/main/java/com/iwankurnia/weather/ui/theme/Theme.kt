@@ -17,9 +17,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * App theme: the phone's own (wallpaper) colours, light or dark, with Roboto Flex.
- * The weather screen itself takes its card colours from `cardTint`; this scheme is for
- * the plain screens (welcome, location refused, service error).
+ * App theme: the phone's own (wallpaper) colours, light or dark, with Roboto Flex. Everything
+ * uses it, the weather pages' cards included (`cardColours`); only the sky and the text drawn on
+ * it follow the weather instead.
  */
 @Composable
 fun WeatherTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {

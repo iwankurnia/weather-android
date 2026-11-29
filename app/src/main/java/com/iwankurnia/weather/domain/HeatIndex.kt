@@ -21,6 +21,15 @@ fun feelsLikeC(temperatureC: Double, humidityPct: Int): Double {
     return max((heatIndexF - 32.0) * 5.0 / 9.0, temperatureC)
 }
 
+/**
+ * Relative humidity (%) from air temperature and dew point (Magnus formula, Alduchov–Eskridge
+ * constants), clamped to 0–100.
+ */
+fun relativeHumidityPct(temperatureC: Double, dewPointC: Double): Int {
+    fun saturation(t: Double) = kotlin.math.exp(17.625 * t / (243.04 + t))
+    return (100.0 * saturation(dewPointC) / saturation(temperatureC)).let { Math.round(it).toInt() }.coerceIn(0, 100)
+}
+
 /** Rothfusz regression in °F, with the NWS humidity adjustments. */
 private fun rothfusz(t: Double, rh: Double): Double {
     var hi = -42.379 + 2.04901523 * t + 10.14333127 * rh -

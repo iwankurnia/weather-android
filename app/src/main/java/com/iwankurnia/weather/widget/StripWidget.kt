@@ -20,6 +20,7 @@ import androidx.glance.layout.Row
 import androidx.glance.layout.RowScope
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.height
+import androidx.glance.layout.padding
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
@@ -56,17 +57,25 @@ internal fun stripLines(summary: String): Pair<String, String?> {
 }
 
 @Composable
-private fun StripContent(state: WidgetState, style: WidgetTextStyle) {
+internal fun StripContent(state: WidgetState, style: WidgetTextStyle) {
     val colours = widgetColours(style)
     val snapshot = state.snapshot ?: return Placeholder(state.placeholderText(), colours)
-    Row(modifier = GlanceModifier.widgetCard(colours, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val size = LocalSize.current
+    // Shorter than the agreed 4×1, the icon and type shrink and the padding tightens.
+    val compact = isCompactRow(size.height.value)
+    Row(
+        modifier = GlanceModifier.widgetCard(colours, horizontal = 12.dp, vertical = if (compact) 4.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Spacer(GlanceModifier.width(2.dp))
-        WeatherIcon(snapshot, colours, 30.dp)
+        WeatherIcon(snapshot, colours, if (compact) 22.dp else 28.dp)
         Spacer(GlanceModifier.width(6.dp))
-        Text(formatDegrees(snapshot.now.temperatureC), style = textStyle(colours.text, 24.sp), maxLines = 1)
-        Spacer(GlanceModifier.width(8.dp))
-        FeelsPill(snapshot, colours)
-        if (stripShowsSummary(LocalSize.current.width.value)) Summary(snapshot, colours)
+        Text(formatDegrees(snapshot.now.temperatureC), style = textStyle(colours.text, if (compact) 20.sp else 24.sp), maxLines = 1)
+        if (stripShowsFeels(size.width.value)) {
+            Spacer(GlanceModifier.width(8.dp))
+            FeelsPill(snapshot, colours)
+        }
+        if (stripShowsSummary(size.width.value)) Summary(snapshot, colours)
     }
 }
 
@@ -74,7 +83,7 @@ private fun StripContent(state: WidgetState, style: WidgetTextStyle) {
 private fun RowScope.Summary(snapshot: WeatherSnapshot, colours: WidgetColours) {
     val (headline, detail) = stripLines(snapshot.summary)
     Spacer(GlanceModifier.width(10.dp))
-    Box(modifier = GlanceModifier.width(1.dp).height(26.dp).background(colours.subtle)) {}
+    Box(modifier = GlanceModifier.width(1.dp).height(26.dp).background(colours.divider)) {}
     Spacer(GlanceModifier.width(10.dp))
     Column(modifier = GlanceModifier.defaultWeight()) {
         Text(headline, style = textStyle(colours.text, 12.sp, FontWeight.Bold), maxLines = 1)

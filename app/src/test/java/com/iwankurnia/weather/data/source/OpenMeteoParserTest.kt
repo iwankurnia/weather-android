@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.iwankurnia.weather.model.Condition
 
 class OpenMeteoParserTest {
     private val forecastJson = fixture("openmeteo_forecast.json")
@@ -28,11 +29,12 @@ class OpenMeteoParserTest {
         assertEquals(53, afternoon.rainChancePct)
         assertEquals(0.8, afternoon.precipitationMm, 1e-9)
         assertEquals(9460.0, afternoon.visibilityM!!, 1e-9)
-        assertEquals(8.05, afternoon.uvIndex, 1e-9)
+        assertEquals(8.05, afternoon.uvIndex!!, 1e-9)
         assertEquals(23.5, afternoon.dewPointC, 1e-9)
         assertEquals(10.6, afternoon.windKmh, 1e-9)
         assertEquals(9, afternoon.windFromDeg)
-        assertEquals(33.1, afternoon.gustKmh, 1e-9)
+        assertEquals(33.1, afternoon.gustKmh!!, 1e-9)
+        assertEquals("Asia/Jakarta", forecast.zoneId)
         assertTrue(afternoon.isDay)
         assertFalse(forecast.hours.first().isDay)
 
@@ -87,5 +89,72 @@ class OpenMeteoParserTest {
     @Test(expected = Exception::class)
     fun openMeteo_malformedForecast_throws() {
         OpenMeteoParser.parse("{\"error\":true,\"reason\":\"Cannot initialize\"}", null)
+    }
+
+    // --- Five models (real responses captured 2026-11-29) ---
+
+    private val jakarta by lazy { OpenMeteoParser.parse(fixture("openmeteo_multi_jakarta.json"), fixture("openmeteo_air_hourly.json")) }
+
+    @Test
+    fun openMeteo_multiModel_takesTheMedianOfEachValue() {
+        // Values per model at 13:00 (best_match, ecmwf, gfs, icon, jma), checked by hand.
+        val h = jakarta.hours.single { it.time == LocalDateTime.of(2026, 11, 30, 13, 0) }
+        assertEquals(29.7, h.temperatureC, 1e-9) // 28.8, 28.7, 29.7, 32.6, 30.0
+        assertEquals(35.6, h.apparentC, 1e-9)
+        assertEquals(74, h.humidityPct) // 78, 79, 71, 62, 74
+        assertEquals(0.7, h.precipitationMm, 1e-9) // 1.4, 0.7, 0.8, 0.1, 0.2
+        assertEquals(59, h.rainChancePct) // 59, 59, 65, 50, (none)
+        assertEquals(24.7, h.dewPointC, 1e-9)
+        assertEquals(11.1, h.windKmh, 1e-9) // 6.5, 7.9, 25.2, 11.1, 13.2
+        assertEquals(5.65, h.uvIndex!!, 1e-9) // only two models send UV
+        assertEquals(29.3, h.gustKmh!!, 1e-9) // 28.4, 30.2, 13.7, 30.2
+        assertEquals(20, h.windFromDeg) // vector average of 328, 43, 358, 54, 45
+        assertTrue(h.isDay)
+    }
+
+    @Test
+    fun openMeteo_multiModel_conditionIsTheMostCommonVote() {
+        // Codes 80, 53, 53, 3, 51: four rain votes beat one cloudy; best_match's code is kept.
+        val h = jakarta.hours.single { it.time == LocalDateTime.of(2026, 11, 30, 13, 0) }
+        assertEquals(Condition.RAIN, h.condition)
+        assertEquals(80, h.weatherCode)
+
+        // Daily codes 81, 81, 80, 96, 63: rain beats the one thunderstorm vote.
+        val today = jakarta.days.first()
+        assertEquals(LocalDate.of(2026, 11, 29), today.date)
+        assertEquals(Condition.RAIN, today.condition)
+        assertEquals(25.7, today.lowC, 1e-9)
+        assertEquals(32.1, today.highC, 1e-9)
+        assertEquals(88, today.rainChancePct)
+        assertEquals(12.5, today.rainMm!!, 1e-9)
+        assertEquals(5.4, today.uvMax!!, 1e-9)
+        assertEquals(LocalTime.of(5, 27), today.sunrise)
+        assertEquals(LocalTime.of(17, 54), today.sunset)
+    }
+
+    @Test
+    fun openMeteo_multiModel_rangeQuartersAndAir() {
+        assertEquals(264, jakarta.hours.size)
+        assertEquals(10, jakarta.days.size)
+        assertEquals(13, jakarta.quarters.size)
+        assertEquals(LocalDateTime.of(2026, 11, 29, 23, 0), jakarta.quarters.first().time)
+        assertEquals(0.1, jakarta.quarters.first().precipitationMm, 1e-9)
+        assertEquals(150, jakarta.modelledUsAqi)
+        assertEquals(120, jakarta.hourlyAqi.size)
+        assertEquals(173, jakarta.hourlyAqi[LocalDateTime.of(2026, 11, 29, 0, 0)])
+    }
+
+    @Test
+    fun openMeteo_timesAreThePlacesOwnZone() {
+        val tokyo = OpenMeteoParser.parse(fixture("openmeteo_multi_tokyo.json"), null)
+        assertEquals("Asia/Tokyo", tokyo.zoneId)
+        assertEquals(LocalDateTime.of(2026, 11, 29, 0, 0), tokyo.hours.first().time)
+        assertEquals(LocalTime.of(6, 31), tokyo.days.first { it.date == LocalDate.of(2026, 11, 30) }.sunrise)
+
+        val london = OpenMeteoParser.parse(fixture("openmeteo_multi_london.json"), null)
+        assertEquals("Europe/London", london.zoneId)
+        assertEquals(LocalTime.of(15, 56), london.days.first { it.date == LocalDate.of(2026, 11, 29) }.sunset)
+        assertTrue(london.hours.isNotEmpty())
+        assertTrue(london.hourlyAqi.isEmpty())
     }
 }

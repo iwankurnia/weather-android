@@ -1,7 +1,8 @@
 package com.iwankurnia.weather.data
 
-import com.iwankurnia.weather.data.source.BmkgForecast
-import com.iwankurnia.weather.data.source.BmkgStep
+import com.iwankurnia.weather.model.Condition
+import com.iwankurnia.weather.model.HourForecast
+import com.iwankurnia.weather.model.Observation
 import com.iwankurnia.weather.model.SampleData
 import java.io.File
 import java.time.Instant
@@ -19,60 +20,57 @@ class SnapshotCacheTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private val bmkg = CachedBmkg(
-        adm4 = "31.71.03.1001",
-        forecast = BmkgForecast(
-            "Kemayoran", "Kemayoran", -6.1617, 106.8560,
-            listOf(
-                BmkgStep(LocalDateTime.of(2026, 11, 1, 13, 0), 33.0, 70, 1, 10.0, 315, 0.0),
-                BmkgStep(LocalDateTime.of(2026, 11, 1, 16, 0), 31.0, 80, 61, 8.5, 270, 2.4),
+    private val full = SampleData.dayPartlyCloudy.copy(
+        hours = listOf(
+            HourForecast(
+                LocalDateTime.of(2026, 11, 1, 13, 0), 33.0, 39.0, 72, 27.0, Condition.PARTLY_CLOUDY, true,
+                20, 0.0, 9.5, 12.0, 315, 20.0, usAqi = 156,
             ),
         ),
-        fetchedAt = Instant.parse("2026-11-01T05:00:00Z"),
+        observation = Observation("WIHH", "Jakarta/Halim", Instant.parse("2026-11-01T05:30:00Z"), 7.6),
     )
 
     @Test
     fun cache_emptyWhenNoFile() = runTest {
-        val cache = SnapshotCache(File(tmp.root, "cache.json"))
-        assertNull(cache.snapshot())
-        assertNull(cache.bmkg())
+        assertNull(SnapshotCache(File(tmp.root, "cache.json")).snapshot())
     }
 
     @Test
-    fun cache_roundTripsSnapshotAndBmkg() = runTest {
+    fun cache_roundTripsEverySnapshotField() = runTest {
         val file = File(tmp.root, "cache.json")
-        SnapshotCache(file).save(SampleData.dayPartlyCloudy, bmkg)
-        SnapshotCache(file).save(SampleData.nightRain, bmkg)
+        SnapshotCache(file).save(PlaceTarget.Current.key, full)
 
-        val reread = SnapshotCache(file)
-        assertEquals(SampleData.nightRain, reread.snapshot())
-        assertEquals(bmkg, reread.bmkg())
+        assertEquals(full, SnapshotCache(file).snapshot())
         assertFalse(File(tmp.root, "cache.json.tmp").exists())
     }
 
     @Test
-    fun cache_roundTripsBmkgFailureTime() = runTest {
+    fun cache_keepsOnePerPlace() = runTest {
         val file = File(tmp.root, "cache.json")
-        val failedAt = Instant.parse("2026-11-01T05:30:00Z")
-        SnapshotCache(file).save(SampleData.dayPartlyCloudy, bmkg, bmkgFailedAt = failedAt)
-        assertEquals(failedAt, SnapshotCache(file).bmkgFailedAt())
+        val bandung = PlaceTarget.Saved("b1", "Bandung", -6.9, 107.6)
+        SnapshotCache(file).save(PlaceTarget.Current.key, SampleData.dayPartlyCloudy)
+        SnapshotCache(file).save(bandung.key, SampleData.nightRain)
 
-        SnapshotCache(file).save(SampleData.dayPartlyCloudy, bmkg)
-        assertNull(SnapshotCache(file).bmkgFailedAt())
+        val cache = SnapshotCache(file)
+        assertEquals(SampleData.dayPartlyCloudy, cache.snapshot())
+        assertEquals(SampleData.nightRain, cache.snapshot(bandung.key))
+        assertNull(cache.snapshot("saved:gone"))
+
+        cache.retainOnly(setOf(PlaceTarget.Current.key))
+        assertNull(SnapshotCache(file).snapshot(bandung.key))
+        assertEquals(SampleData.dayPartlyCloudy, SnapshotCache(file).snapshot())
     }
 
     @Test
-    fun cache_fileWithoutFailureTime_stillLoads() = runTest {
-        // Rewrite the file as a build without `bmkgFailedAt` would have written it.
+    fun cache_versionOneFile_readsAsEmpty() = runTest {
+        // What 1.0 wrote: one snapshot with a BMKG source and a kelurahan code.
         val file = File(tmp.root, "cache.json")
-        SnapshotCache(file).save(SampleData.nightRain, bmkg, bmkgFailedAt = Instant.parse("2026-11-01T05:30:00Z"))
-        file.writeText(file.readText().replace(Regex(",\\s*\"bmkgFailedAt\"\\s*:\\s*\"[^\"]*\""), ""))
-        assertFalse(file.readText().contains("bmkgFailedAt"))
+        file.writeText("""{"version":1,"snapshot":{"source":"BMKG"},"bmkg":null}""")
+        assertNull(SnapshotCache(file).snapshot())
 
-        val cache = SnapshotCache(file)
-        assertEquals(SampleData.nightRain, cache.snapshot())
-        assertEquals(bmkg, cache.bmkg())
-        assertNull(cache.bmkgFailedAt())
+        // Saving over it works.
+        SnapshotCache(file).save(PlaceTarget.Current.key, SampleData.nightRain)
+        assertEquals(SampleData.nightRain, SnapshotCache(file).snapshot())
     }
 
     @Test

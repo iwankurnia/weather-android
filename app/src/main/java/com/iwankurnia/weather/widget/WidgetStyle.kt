@@ -36,6 +36,7 @@ import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.iwankurnia.weather.MainActivity
+import com.iwankurnia.weather.data.PlaceTarget
 import com.iwankurnia.weather.data.weatherRepositoryProvider
 import com.iwankurnia.weather.model.WeatherSnapshot
 import com.iwankurnia.weather.ui.icons.conditionLabel
@@ -51,7 +52,7 @@ const val WHITE_TEXT_MAX_OPACITY = 40
  *
  * At 40% or lower ([whiteWithShadow]) the mockup turns the text white with a soft shadow.
  * Glance has no text shadow, so the widgets approximate it: white text, plus a subtle dark
- * translucent pill behind the weather icon and the "feels like" pill. The clock in the large
+ * translucent disc behind the weather icon and a dark translucent "feels like" pill. The clock in the large
  * widget is a real `TextClock`, so it gets a true shadow from `widget_clock.xml`.
  */
 data class WidgetTextStyle(
@@ -65,8 +66,8 @@ fun widgetTextStyle(opacityPct: Int): WidgetTextStyle {
     return WidgetTextStyle(backgroundAlpha = pct / 100f, whiteWithShadow = pct <= WHITE_TEXT_MAX_OPACITY)
 }
 
-/** Whole degrees, e.g. 33.4 → "33°", never "-0°". */
-fun formatDegrees(celsius: Double): String = "${celsius.roundToInt()}°"
+/** Whole degrees in the phone's unit, e.g. 33.4 → "33°", never "-0°". */
+fun formatDegrees(celsius: Double): String = com.iwankurnia.weather.ui.degrees(celsius)
 
 /** What a widget needs from outside its own settings. */
 internal data class WidgetState(
@@ -78,8 +79,16 @@ internal data class WidgetState(
     val canLocate: Boolean = false,
 )
 
+/**
+ * The widgets follow the app: they show the place last shown there, the current location or a
+ * saved place. A saved place has fixed coordinates, so location access does not matter for it.
+ */
 internal suspend fun loadWidgetState(context: Context): WidgetState {
-    val snapshot = runCatching { context.weatherRepositoryProvider()?.snapshotCache?.snapshot() }.getOrNull()
+    com.iwankurnia.weather.ui.Units.refresh()
+    val provider = context.weatherRepositoryProvider()
+    val target = runCatching { provider?.placesStore?.load()?.lastShownTarget }.getOrNull() ?: PlaceTarget.Current
+    val snapshot = runCatching { provider?.snapshotCache?.snapshot(target.key) }.getOrNull()
+    if (target is PlaceTarget.Saved) return WidgetState(snapshot = snapshot, locationMayBeStale = false, canLocate = true)
     fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     return WidgetState(
         snapshot = snapshot,
@@ -132,11 +141,50 @@ internal class WidgetColours(
     val subtle: ColorProvider,
     val pill: ColorProvider,
     val onPill: ColorProvider,
-    /** Dark translucent backdrop behind the icon, standing in for a shadow; null when not needed. */
+    /** The disc behind the condition icon ([iconBackdropFor]); null draws the bare icon. */
     val iconBackdrop: ColorProvider?,
+    /** Dark translucent backdrop behind small text over the wallpaper; null when not needed. */
+    val textBackdrop: ColorProvider?,
+    /** The strip's thin divider line. */
+    val divider: ColorProvider,
     /** Text colour as day and night ARGB ints, for the RemoteViews clock. */
     val textDayNight: Pair<Int, Int>,
 )
+
+/**
+ * What sits behind the condition icon. The icons are drawn for the app's coloured skies: a white
+ * cloud and a pale moon, which vanish on a near-white surface. So the icon always gets a backdrop
+ * that sets it off, in the widget and in the setup preview alike.
+ */
+internal enum class IconBackdrop {
+    /** A dark translucent disc, standing in for a shadow over the wallpaper (40% or lower). */
+    SHADOW,
+
+    /** A disc in the system accent colour, on the light (day) surface. */
+    TINT,
+
+    /** Nothing: the dark (night) surface already sets the icon off. */
+    NONE,
+}
+
+internal fun iconBackdropFor(style: WidgetTextStyle, night: Boolean): IconBackdrop = when {
+    style.whiteWithShadow -> IconBackdrop.SHADOW
+    night -> IconBackdrop.NONE
+    else -> IconBackdrop.TINT
+}
+
+/** Alpha of the dark discs and pills that stand in for a text shadow over the wallpaper. */
+internal const val SHADOW_ALPHA = 0.25f
+
+/** Alpha of the accent-coloured disc behind the icon on a light surface. */
+internal const val ICON_TINT_ALPHA = 0.6f
+
+/** Padding between the icon and the edge of its disc: tighter for the small inline icons. */
+internal fun iconBackdropPadding(iconSize: Dp): Dp = if (iconSize <= 20.dp) 2.dp else 3.dp
+
+/** Alpha of the strip's divider: on the surface, and white over the wallpaper. */
+internal const val DIVIDER_ALPHA = 0.35f
+internal const val DIVIDER_ALPHA_ON_WALLPAPER = 0.5f
 
 @Composable
 internal fun widgetColours(style: WidgetTextStyle): WidgetColours {
@@ -150,30 +198,35 @@ internal fun widgetColours(style: WidgetTextStyle): WidgetColours {
     }
     return if (style.whiteWithShadow) {
         val white = ColorProvider(Color.White)
+        val shadow = ColorProvider(Color.Black.copy(alpha = SHADOW_ALPHA))
         WidgetColours(
             background = background,
             text = white,
             subtle = white,
-            pill = ColorProvider(SHADOW_PILL),
+            pill = shadow,
             onPill = white,
-            iconBackdrop = ColorProvider(SHADOW_BACKDROP),
+            iconBackdrop = shadow,
+            textBackdrop = shadow,
+            divider = ColorProvider(Color.White.copy(alpha = DIVIDER_ALPHA_ON_WALLPAPER)),
             textDayNight = Color.White.toArgb() to Color.White.toArgb(),
         )
     } else {
+        // Day: an accent disc ([IconBackdrop.TINT]); night: none, but the same space, so the
+        // layout does not shift when the phone switches between light and dark.
+        val accentDay = theme.primary.getColor(context.withNightMode(false))
         WidgetColours(
             background = background,
             text = theme.onSurface,
             subtle = theme.onSurfaceVariant,
             pill = theme.primaryContainer,
             onPill = theme.onPrimaryContainer,
-            iconBackdrop = null,
+            iconBackdrop = dayNightColorProvider(day = accentDay.copy(alpha = ICON_TINT_ALPHA), night = Color.Transparent),
+            textBackdrop = null,
+            divider = theme.onSurfaceVariant.withAlpha(context, DIVIDER_ALPHA),
             textDayNight = theme.onSurface.dayNightArgb(context),
         )
     }
 }
-
-private val SHADOW_PILL = Color(0x40000000)
-private val SHADOW_BACKDROP = Color(0x2E000000)
 
 /** Resolves a (possibly dynamic, day/night) colour and reapplies it with [alpha] for both modes. */
 private fun ColorProvider.withAlpha(context: Context, alpha: Float): ColorProvider {
@@ -211,7 +264,11 @@ internal fun GlanceModifier.systemWidgetCorners(): GlanceModifier =
 
 /** The rounded card behind each widget, with the opacity applied to its colour. */
 internal fun GlanceModifier.widgetCard(colours: WidgetColours, padding: Dp): GlanceModifier =
-    fillMaxSize().systemWidgetCorners().background(colours.background).padding(padding).opensApp()
+    widgetCard(colours, horizontal = padding, vertical = padding)
+
+internal fun GlanceModifier.widgetCard(colours: WidgetColours, horizontal: Dp, vertical: Dp): GlanceModifier =
+    fillMaxSize().systemWidgetCorners().background(colours.background)
+        .padding(horizontal = horizontal, vertical = vertical).opensApp()
 
 @Composable
 internal fun WeatherIcon(snapshot: WeatherSnapshot, colours: WidgetColours, size: Dp) {
@@ -227,7 +284,7 @@ internal fun WeatherIcon(snapshot: WeatherSnapshot, colours: WidgetColours, size
     if (backdrop == null) {
         image()
     } else {
-        val pad = 3.dp
+        val pad = iconBackdropPadding(size)
         Box(
             modifier = GlanceModifier.background(backdrop).cornerRadius(size / 2 + pad).padding(pad),
             contentAlignment = Alignment.Center,
@@ -259,14 +316,14 @@ internal fun Placeholder(text: String, colours: WidgetColours) {
 
 /**
  * The small "Location may be out of date" line. Over the wallpaper it sits on the same dark
- * translucent backdrop as the icon, so it stays readable at every opacity.
+ * translucent backdrop as the icon and the pills, so it stays readable at every opacity.
  */
 @Composable
 internal fun StaleHint(text: String, colours: WidgetColours, maxLines: Int = 1) {
     val label = @Composable {
         Text(text, style = textStyle(colours.subtle, 10.sp, FontWeight.Medium), maxLines = maxLines)
     }
-    val backdrop = colours.iconBackdrop
+    val backdrop = colours.textBackdrop
     if (backdrop == null) {
         label()
     } else {

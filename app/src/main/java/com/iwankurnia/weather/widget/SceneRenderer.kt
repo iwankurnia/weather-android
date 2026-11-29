@@ -84,7 +84,76 @@ internal fun sceneBolt(seed: Int, width: Float, height: Float): Pair<List<Pair<F
     return main to branch
 }
 
-/** Draws the scene for [condition] at [widthPx]×[heightPx]; [alpha] fades it for the opacity setting. */
+/**
+ * Where text sits on the widget, as fractions of its width and height (0 to 1), so the sky art
+ * can keep out of it. See [sceneTextZones].
+ */
+internal data class SceneZone(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+/** The moon's lit disc, as in the mockup: radius 15 units, kept [MOON_MARGIN] clear of text. */
+private const val MOON_RADIUS = 15f
+private const val MOON_MARGIN = 5f
+private const val STAR_MARGIN = 3f
+
+/** True when a circle at ([cx], [cy]) with radius [r] (design units) touches [zone] on a [w]×[h] scene. */
+internal fun SceneZone.touchesCircle(cx: Float, cy: Float, r: Float, w: Float, h: Float): Boolean {
+    val nearestX = cx.coerceIn(left * w, right * w)
+    val nearestY = cy.coerceIn(top * h, bottom * h)
+    val dx = cx - nearestX
+    val dy = cy - nearestY
+    return dx * dx + dy * dy < r * r
+}
+
+/**
+ * Centre of the moon's lit disc in design units: as near the mockup's spot (top right) as it can
+ * be without touching any text in [zones]; null when no spot is free, and the sky goes without.
+ */
+internal fun sceneMoonCentre(w: Float, h: Float, zones: List<SceneZone>): Pair<Float, Float>? {
+    val preferredX = w - 47f
+    val preferredY = 35f
+    val r = MOON_RADIUS + MOON_MARGIN
+    var best: Pair<Float, Float>? = null
+    var bestDistance = Float.MAX_VALUE
+    var y = MOON_RADIUS + 4f
+    while (y <= h - MOON_RADIUS - 4f) {
+        var x = MOON_RADIUS + 4f
+        while (x <= w - MOON_RADIUS - 4f) {
+            val distance = (x - preferredX) * (x - preferredX) + (y - preferredY) * (y - preferredY)
+            if (distance < bestDistance && zones.none { it.touchesCircle(x, y, r, w, h) }) {
+                best = x to y
+                bestDistance = distance
+            }
+            x += 2f
+        }
+        y += 2f
+    }
+    return best
+}
+
+/** The mockup's stars, as (x, y, radius) with x and y fractions of the scene. */
+private val STARS = listOf(
+    Triple(.12f, .18f, 1.3f),
+    Triple(.45f, .10f, 1f),
+    Triple(.70f, .30f, 1.3f),
+    Triple(.30f, .60f, 1f),
+    Triple(.88f, .66f, 1f),
+)
+
+/** The stars (x, y, radius in design units) that keep clear of the text and the moon. */
+internal fun sceneStars(w: Float, h: Float, zones: List<SceneZone>, moon: Pair<Float, Float>?): List<Triple<Float, Float, Float>> =
+    STARS.map { (fx, fy, r) -> Triple(w * fx, h * fy, r) }.filter { (x, y, r) ->
+        val clearOfMoon = moon == null || run {
+            val dx = x - moon.first
+            val dy = y - moon.second
+            dx * dx + dy * dy > (MOON_RADIUS + 8f) * (MOON_RADIUS + 8f)
+        }
+        clearOfMoon && zones.none { it.touchesCircle(x, y, r + STAR_MARGIN, w, h) }
+    }
+
+/**
+ * Draws the scene for [condition] at [widthPx]×[heightPx]; [alpha] fades it for the opacity
+ * setting. The moon and stars keep out of [textZones], where the widget lays out its text.
+ */
 internal fun renderScene(
     condition: Condition,
     isDay: Boolean,
@@ -92,6 +161,7 @@ internal fun renderScene(
     heightPx: Int,
     seed: Int,
     alpha: Float,
+    textZones: List<SceneZone> = emptyList(),
 ): Bitmap {
     val bitmap = createBitmap(widthPx, heightPx)
     if (alpha <= 0f) return bitmap
@@ -113,9 +183,9 @@ internal fun renderScene(
     })
 
     when (condition) {
-        Condition.CLEAR -> if (isDay) sun(canvas, w, 1f) else { stars(canvas, w, h, 1f); moon(canvas, w) }
+        Condition.CLEAR -> if (isDay) sun(canvas, w, 1f) else nightSky(canvas, w, h, 1f, textZones)
         Condition.PARTLY_CLOUDY -> {
-            if (isDay) sun(canvas, w, 0.7f) else { stars(canvas, w, h, 0.6f); moon(canvas, w) }
+            if (isDay) sun(canvas, w, 0.7f) else nightSky(canvas, w, h, 0.6f, textZones)
             val colour = if (isDay) 0x9EFFFFFF.toInt() else 0x4D96A0B9
             cloud(canvas, w * 0.48f, 62f, 80f, colour)
             cloud(canvas, w * 0.13f, 104f, 60f, colour)
@@ -161,19 +231,18 @@ private fun sun(canvas: Canvas, w: Float, opacity: Float) {
     })
 }
 
-private fun stars(canvas: Canvas, w: Float, h: Float, opacity: Float) {
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); alpha = (opacity * 255).roundToInt() }
-    for ((fx, fy, r) in listOf(Triple(.12f, .18f, 1.3f), Triple(.45f, .10f, 1f), Triple(.70f, .30f, 1.3f), Triple(.30f, .60f, 1f), Triple(.88f, .66f, 1f))) {
-        canvas.drawCircle(w * fx, h * fy, r, paint)
-    }
+/** Stars and the crescent moon, kept out of the text. */
+private fun nightSky(canvas: Canvas, w: Float, h: Float, starOpacity: Float, zones: List<SceneZone>) {
+    val moon = sceneMoonCentre(w, h, zones)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); alpha = (starOpacity * 255).roundToInt() }
+    for ((x, y, r) in sceneStars(w, h, zones, moon)) canvas.drawCircle(x, y, r, paint)
+    if (moon != null) moon(canvas, moon.first, moon.second)
 }
 
-/** The mockup's crescent: a disc offset down-left, minus the disc it hangs from. */
-private fun moon(canvas: Canvas, w: Float) {
-    val cx = w - 24f - 15f
-    val cy = 14f + 15f
-    val lit = Path().apply { addCircle(cx - 8f, cy + 6f, 15f, Path.Direction.CW) }
-    val shade = Path().apply { addCircle(cx, cy, 15f, Path.Direction.CW) }
+/** The mockup's crescent: the lit disc at ([litX], [litY]), minus the disc it hangs from (up and right). */
+private fun moon(canvas: Canvas, litX: Float, litY: Float) {
+    val lit = Path().apply { addCircle(litX, litY, MOON_RADIUS, Path.Direction.CW) }
+    val shade = Path().apply { addCircle(litX + 8f, litY - 6f, MOON_RADIUS, Path.Direction.CW) }
     lit.op(shade, Path.Op.DIFFERENCE)
     canvas.drawPath(lit, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF4F1D0.toInt() })
 }

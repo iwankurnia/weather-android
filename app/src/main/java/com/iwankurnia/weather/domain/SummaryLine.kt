@@ -7,31 +7,36 @@ import java.time.format.DateTimeFormatter
 
 private val hourMinute = DateTimeFormatter.ofPattern("HH:mm")
 
-/** Each step covers the three hours from its start time. */
-private const val STEP_HOURS = 3L
-
 /**
  * The one-line forecast summary over the [SUMMARY_LOOKAHEAD_HOURS] after [now].
  *
- * A step that started before [now] but hasn't ended yet counts as "now"; steps already over are
- * ignored. [feelsLike] gives "feels like" per step time; a step without one never counts as very
- * hot. When heat ends before the rain starts, only the rain is mentioned.
+ * Each step covers the time until the next one (hourly steps: one hour; the last step is assumed
+ * as long as the one before it). A step that started before [now] but hasn't ended yet counts as
+ * "now"; steps already over are ignored. [feelsLike] gives "feels like" per step time; a step
+ * without one never counts as very hot. When heat ends before the rain starts, only the rain is
+ * mentioned.
  */
 fun summaryLine(
     steps: List<ForecastStep>,
     feelsLike: List<Pair<LocalDateTime, Double>>,
     now: LocalDateTime,
 ): String {
-    val dry = "Dry and warm for the next few hours."
+    val dry = "Dry for the next few hours."
+    val stepHours = steps.zipWithNext { a, b -> java.time.Duration.between(a.time, b.time).toHours() }
+        .firstOrNull { it > 0 } ?: 1L
     val window = steps.filter {
-        it.time.plusHours(STEP_HOURS) > now && it.time < now.plusHours(SUMMARY_LOOKAHEAD_HOURS)
+        it.time.plusHours(stepHours) > now && it.time < now.plusHours(SUMMARY_LOOKAHEAD_HOURS)
     }
     if (window.isEmpty()) return dry
 
     val feels = feelsLike.toMap()
     fun isVeryHot(step: ForecastStep) = (feels[step.time] ?: Double.NEGATIVE_INFINITY) >= VERY_HOT_FEELS_C
 
-    val rainIndex = window.indexOfFirst(::isRainLikely)
+    // The step covering now shows what the hero shows (often a real airport report), so only
+    // its condition counts: a 60% chance must not say "Rain likely now." under a clear sky.
+    val rainIndex = window.indexOfFirst { step ->
+        if (step.time <= now) step.condition == Condition.RAIN || step.condition == Condition.THUNDERSTORM else isRainLikely(step)
+    }
     val coolIndex = window.indexOfFirst { !isVeryHot(it) }
     val hotNow = coolIndex != 0
 

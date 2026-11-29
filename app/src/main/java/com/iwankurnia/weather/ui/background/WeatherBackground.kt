@@ -2,6 +2,8 @@ package com.iwankurnia.weather.ui.background
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +40,8 @@ fun WeatherBackground(condition: Condition, isDay: Boolean, modifier: Modifier =
     val animated = rememberAnimationsEnabled()
     val sky = remember(condition, isDay) { skyGradient(condition, isDay).brush() }
     val density = LocalDensity.current.density
+    // The sun and moon sit below the top bar, which starts under the status bar.
+    val topInset = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
     var size by remember { mutableStateOf(IntSize.Zero) }
     val rainy = condition == Condition.RAIN || condition == Condition.THUNDERSTORM
     val rain = remember(size, condition, animated, density) {
@@ -78,17 +82,17 @@ fun WeatherBackground(condition: Condition, isDay: Boolean, modifier: Modifier =
     ) {
         when (condition) {
             Condition.CLEAR -> if (isDay) {
-                SunGlow(clock)
+                SunGlow(clock, topInset = topInset)
             } else {
                 StarField(clock)
-                Moon()
+                Moon(topInset)
             }
             Condition.PARTLY_CLOUDY -> if (isDay) {
-                SunGlow(clock, opacity = 0.7f)
+                SunGlow(clock, opacity = 0.7f, topInset = topInset)
                 Clouds(clock, PartlyCloudyDayClouds, CloudWhite)
             } else {
                 StarField(clock, opacity = 0.6f)
-                Moon()
+                Moon(topInset)
                 Clouds(clock, PartlyCloudyNightClouds, CloudNight)
             }
             Condition.CLOUDY -> Clouds(clock, CloudyClouds, if (isDay) CloudGrey else CloudNight)
@@ -98,7 +102,7 @@ fun WeatherBackground(condition: Condition, isDay: Boolean, modifier: Modifier =
     }
 }
 
-/** A background with a hero line and one card in [cardTint] colours, to judge contrast. */
+/** A background with a hero line and one card in the sky's own [cardTint] colours, to judge contrast. */
 @Composable
 private fun BackgroundPreview(condition: Condition, isDay: Boolean) {
     val tint = cardTint(condition, isDay)

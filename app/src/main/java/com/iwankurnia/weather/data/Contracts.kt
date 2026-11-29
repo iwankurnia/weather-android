@@ -1,29 +1,24 @@
 package com.iwankurnia.weather.data
 
-import com.iwankurnia.weather.data.source.BmkgForecast
-import com.iwankurnia.weather.data.source.Kelurahan
+import com.iwankurnia.weather.data.source.GeoResult
+import com.iwankurnia.weather.data.source.MetarReport
 import com.iwankurnia.weather.data.source.OpenMeteoForecast
 import com.iwankurnia.weather.model.AirQuality
 import com.iwankurnia.weather.model.WeatherSnapshot
-
-/** Throws on any network or parse failure. */
-interface BmkgClient {
-    suspend fun forecast(adm4: String): BmkgForecast
-}
 
 /** Throws on any network or parse failure. */
 interface OpenMeteoClient {
     suspend fun forecast(lat: Double, lon: Double): OpenMeteoForecast
 }
 
+/** The nearest airport report; null on any failure or when no station is close enough. */
+interface ObservationClient {
+    suspend fun nearest(lat: Double, lon: Double): MetarReport?
+}
+
 /** Station-based air quality; null on any failure or when no token is configured. */
 interface AirClient {
     suspend fun nearest(lat: Double, lon: Double): AirQuality?
-}
-
-interface KelurahanIndex {
-    /** Nearest kelurahan within [maxKm], or null (outside coverage). */
-    fun nearest(lat: Double, lon: Double, maxKm: Double = 15.0): Kelurahan?
 }
 
 data class GeoPoint(val latitude: Double, val longitude: Double)
@@ -33,8 +28,27 @@ interface LocationSource {
     suspend fun current(): GeoPoint?
 }
 
+/** Finds places by name for the Places screen. Null on any failure, empty when nothing matches. */
+fun interface PlaceSearch {
+    suspend fun search(query: String): List<GeoResult>?
+}
+
 interface AreaNamer {
     suspend fun name(lat: Double, lon: Double): String?
+}
+
+/** Which place to load: wherever the phone is, or a place the user saved. */
+sealed interface PlaceTarget {
+    /** Identifies the place's cached snapshot. */
+    val key: String
+
+    data object Current : PlaceTarget {
+        override val key = "current"
+    }
+
+    data class Saved(val id: String, val name: String, val latitude: Double, val longitude: Double) : PlaceTarget {
+        override val key get() = "saved:$id"
+    }
 }
 
 sealed interface LoadResult {
@@ -49,7 +63,7 @@ sealed interface LoadResult {
 }
 
 interface WeatherRepository {
-    suspend fun load(forceRefresh: Boolean): LoadResult
+    suspend fun load(target: PlaceTarget = PlaceTarget.Current, forceRefresh: Boolean): LoadResult
 
-    suspend fun cached(): WeatherSnapshot?
+    suspend fun cached(target: PlaceTarget = PlaceTarget.Current): WeatherSnapshot?
 }

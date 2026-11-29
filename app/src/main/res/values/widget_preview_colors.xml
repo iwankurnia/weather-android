@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Colours for the widgets' picker previews and loading layouts: the same system (wallpaper)
+    colours Glance gives the live widgets, light here and dark in values-night.
+-->
+<resources>
+    <color name="widget_preview_surface">@android:color/system_neutral1_10</color>
+    <color name="widget_preview_on_surface">@android:color/system_neutral1_900</color>
+    <color name="widget_preview_subtle">@android:color/system_neutral2_700</color>
+    <color name="widget_preview_pill">@android:color/system_accent1_100</color>
+    <color name="widget_preview_on_pill">@android:color/system_accent1_900</color>
+</resources>
