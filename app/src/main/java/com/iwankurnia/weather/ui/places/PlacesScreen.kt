@@ -223,7 +223,11 @@ private fun rememberMinuteClock() = produceState(Instant.now()) {
 @Composable
 private fun PlacesTopBar(editing: Boolean, canEdit: Boolean, onBack: () -> Unit, onEdit: () -> Unit, onDone: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val roundButton = IconButtonDefaults.iconButtonColors(containerColor = scheme.surfaceContainerHigh)
+    // Icon colour set explicitly: left to default it was black, invisible on the dark circle.
+    val roundButton = IconButtonDefaults.iconButtonColors(
+        containerColor = scheme.surfaceContainerHigh,
+        contentColor = scheme.onSurface,
+    )
     Row(
         Modifier
             .fillMaxWidth()
@@ -354,7 +358,10 @@ private fun SearchMessage(text: String) {
 @Composable
 private fun ResultRow(result: GeoResult, highlighted: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    // Text always uses the "on" colour of the background it sits on: on some wallpapers
+    // primaryContainer is close to onSurface, which made the top result's name invisible.
     val ink = if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val title = if (highlighted) scheme.onPrimaryContainer else scheme.onSurface
     Row(
         Modifier
             .fillMaxWidth()
@@ -371,7 +378,7 @@ private fun ResultRow(result: GeoResult, highlighted: Boolean, onClick: () -> Un
             modifier = Modifier.size(20.dp),
         )
         Column(Modifier.weight(1f)) {
-            Text(result.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = scheme.onSurface)
+            Text(result.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = title)
             if (result.region.isNotBlank()) Text(result.region, fontSize = 12.5.sp, color = ink)
         }
     }
