@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+  <title>Concept 3 Day and night: foreground</title>
+  <defs><linearGradient id="c3-sun" gradientUnits="userSpaceOnUse" x1="30" y1="30" x2="50" y2="50"><stop offset="0" stop-color="#FFE27A"/><stop offset="1" stop-color="#FFB300"/></linearGradient></defs>
+  <path d="M26,41.5A15.5,15.5 0 1 1 57,41.5A15.5,15.5 0 1 1 26,41.5Z" fill="#FFFFFF" fill-opacity="0.22"/>
+  <path d="M30,41.5A11.5,11.5 0 1 1 53,41.5A11.5,11.5 0 1 1 30,41.5Z" fill="url(#c3-sun)"/>
+  <path d="M78.73,63.91A12.5,12.5 0 1 0 63.91,78.73A10.5,10.5 0 0 1 78.73,63.91Z" fill="#F4F1D0"/>
+  <path d="M82,45.8Q82,50 86.2,50Q82,50 82,54.2Q82,50 77.8,50Q82,50 82,45.8ZM52,80.4Q52,83 54.6,83Q52,83 52,85.6Q52,83 49.4,83Q52,83 52,80.4Z" fill="#F4F1D0" fill-opacity="0.9"/>
+</svg>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+  <title>Concept 3 Day and night: background</title>
+  <defs><linearGradient id="c3-day" gradientUnits="userSpaceOnUse" x1="10" y1="10" x2="54" y2="54"><stop offset="0" stop-color="#6DB8F4"/><stop offset="1" stop-color="#3D8FE0"/></linearGradient><linearGradient id="c3-night" gradientUnits="userSpaceOnUse" x1="54" y1="54" x2="100" y2="100"><stop offset="0" stop-color="#283579"/><stop offset="1" stop-color="#0E1438"/></linearGradient></defs>
+  <path d="M0,0H108V108H0Z" fill="url(#c3-day)"/>
+  <path d="M108,0V108H0Z" fill="url(#c3-night)"/>
+</svg>

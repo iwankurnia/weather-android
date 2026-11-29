@@ -37,7 +37,7 @@ class SummaryLineTest {
         )
         assertEquals("Rain likely from around 16:00.", summaryLine(rainAt16, feels(30.0, 31.0, 32.0), start))
         assertEquals("Very hot until 16:00.", summaryLine(steps(), feels(40.0, 39.0, 37.0), start))
-        assertEquals("Dry and warm for the next few hours.", summaryLine(steps(), feels(30.0, 31.0), start))
+        assertEquals("Dry for the next few hours.", summaryLine(steps(), feels(30.0, 31.0), start))
     }
 
     @Test
@@ -56,7 +56,7 @@ class SummaryLineTest {
             summaryLine(steps(chances = mapOf(1 to 50)), feels(), start),
         )
         assertEquals(
-            "Dry and warm for the next few hours.",
+            "Dry for the next few hours.",
             summaryLine(steps(chances = mapOf(1 to 49)), feels(), start),
         )
     }
@@ -72,7 +72,7 @@ class SummaryLineTest {
     @Test
     fun summary_ignoresStepsBeyondTwelveHours() {
         val rainAt22 = steps(conditions = mapOf(4 to Condition.RAIN), chances = mapOf(5 to 90))
-        assertEquals("Dry and warm for the next few hours.", summaryLine(rainAt22, feels(), start))
+        assertEquals("Dry for the next few hours.", summaryLine(rainAt22, feels(), start))
     }
 
     @Test
@@ -94,7 +94,7 @@ class SummaryLineTest {
     fun summary_ignoresStepsAlreadyOver() {
         // At 14:50 the 10:00 step ended at 13:00.
         val rainAt10 = steps(conditions = mapOf(0 to Condition.RAIN))
-        assertEquals("Dry and warm for the next few hours.", summaryLine(rainAt10, feels(), at1450))
+        assertEquals("Dry for the next few hours.", summaryLine(rainAt10, feels(), at1450))
     }
 
     @Test
@@ -106,6 +106,18 @@ class SummaryLineTest {
 
     @Test
     fun summary_emptySteps_isPlain() {
-        assertEquals("Dry and warm for the next few hours.", summaryLine(emptyList(), emptyList(), start))
+        assertEquals("Dry for the next few hours.", summaryLine(emptyList(), emptyList(), start))
+    }
+
+    @Test
+    fun summary_nowIsJudgedByItsConditionNotItsChance() {
+        val now = LocalDateTime.of(2026, 11, 30, 0, 21)
+        val steps = listOf(
+            ForecastStep(now.withMinute(0), 26.0, Condition.CLEAR, false, 65),
+            ForecastStep(now.withMinute(0).plusHours(1), 26.0, Condition.PARTLY_CLOUDY, false, 65),
+        )
+        assertEquals("Rain likely from around 01:00.", summaryLine(steps, emptyList(), now))
+        val raining = listOf(steps[0].copy(condition = Condition.RAIN), steps[1])
+        assertEquals("Rain likely now.", summaryLine(raining, emptyList(), now))
     }
 }

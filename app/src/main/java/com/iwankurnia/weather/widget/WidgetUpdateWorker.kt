@@ -13,6 +13,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.iwankurnia.weather.data.PlaceTarget
 import com.iwankurnia.weather.data.weatherRepositoryProvider
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
@@ -22,14 +23,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * Background refresh for the widgets: fetches a fresh snapshot (BMKG still throttled to once
- * an hour), then redraws every widget. Without background location access the repository falls
- * back to the cached place.
+ * Background refresh for the widgets: fetches a fresh snapshot of the place last shown in the
+ * app (the phone's location, or a saved place's coordinates), then redraws every widget.
+ * Without background location access the repository falls back to the cached place.
  */
 class WidgetUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         try {
-            applicationContext.weatherRepositoryProvider()?.weatherRepository?.load(forceRefresh = true)
+            val provider = applicationContext.weatherRepositoryProvider()
+            val target = provider?.placesStore?.load()?.lastShownTarget ?: PlaceTarget.Current
+            provider?.weatherRepository?.load(target, forceRefresh = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -8,19 +8,19 @@ import java.time.LocalTime
 /** Values from the mockups, for previews and UI tests. */
 object SampleData {
     private val today: LocalDate = LocalDate.of(2026, 11, 1)
-    private val place = Place("Kebayoran Baru", -6.2297, 106.7997, "31.74.07.1004")
+    private val place = Place("Kebayoran Baru", -6.2297, 106.7997, "Asia/Jakarta")
 
     private fun days(first: Condition) = listOf(
-        DayForecast(today, 25.0, 34.0, first, 40, DataSource.BMKG),
-        DayForecast(today.plusDays(1), 25.0, 33.0, Condition.RAIN, 70, DataSource.BMKG),
-        DayForecast(today.plusDays(2), 24.0, 32.0, Condition.THUNDERSTORM, 80, DataSource.BMKG),
-        DayForecast(today.plusDays(3), 25.0, 34.0, Condition.PARTLY_CLOUDY, 20, DataSource.OPEN_METEO),
-        DayForecast(today.plusDays(4), 26.0, 35.0, Condition.CLEAR, 10, DataSource.OPEN_METEO),
-        DayForecast(today.plusDays(5), 25.0, 33.0, Condition.RAIN, 50, DataSource.OPEN_METEO),
-        DayForecast(today.plusDays(6), 25.0, 33.0, Condition.RAIN, 70, DataSource.OPEN_METEO),
-        DayForecast(today.plusDays(7), 24.0, 32.0, Condition.THUNDERSTORM, 80, DataSource.OPEN_METEO),
-        DayForecast(today.plusDays(8), 25.0, 34.0, Condition.HAZE, 10, DataSource.OPEN_METEO),
-        DayForecast(today.plusDays(9), 25.0, 34.0, Condition.PARTLY_CLOUDY, 20, DataSource.OPEN_METEO),
+        DayForecast(today, 25.0, 34.0, first, 40),
+        DayForecast(today.plusDays(1), 25.0, 33.0, Condition.RAIN, 70),
+        DayForecast(today.plusDays(2), 24.0, 32.0, Condition.THUNDERSTORM, 80),
+        DayForecast(today.plusDays(3), 25.0, 34.0, Condition.PARTLY_CLOUDY, 20),
+        DayForecast(today.plusDays(4), 26.0, 35.0, Condition.CLEAR, 10),
+        DayForecast(today.plusDays(5), 25.0, 33.0, Condition.RAIN, 50),
+        DayForecast(today.plusDays(6), 25.0, 33.0, Condition.RAIN, 70),
+        DayForecast(today.plusDays(7), 24.0, 32.0, Condition.THUNDERSTORM, 80),
+        DayForecast(today.plusDays(8), 25.0, 34.0, Condition.HAZE, 10),
+        DayForecast(today.plusDays(9), 25.0, 34.0, Condition.PARTLY_CLOUDY, 20),
     )
 
     private fun step(h: Int, dayOffset: Long, t: Double, c: Condition, day: Boolean, rain: Int?) =
@@ -43,7 +43,6 @@ object SampleData {
         details = Details(11.0, 27.0, 20.0, 0.0, 14.0, LocalTime.of(5, 31), LocalTime.of(17, 49)),
         air = AirQuality(156, "Jakarta Selatan", "Ministry of Environment", modelled = false),
         summary = "Rain likely from around 16:00. Very hot until then.",
-        source = DataSource.BMKG,
         fetchedAt = Instant.parse("2026-11-01T05:40:00Z"),
     )
 
@@ -63,8 +62,7 @@ object SampleData {
         days = days(Condition.RAIN),
         details = Details(0.0, 25.0, 15.0, 18.0, 14.0, LocalTime.of(5, 31), LocalTime.of(17, 49)),
         air = AirQuality(98, null, "Open-Meteo (CAMS)", modelled = true),
-        summary = "Rain easing after midnight.",
-        source = DataSource.BMKG,
+        summary = "Rain stopping in about 45 minutes.",
         fetchedAt = Instant.parse("2026-11-01T14:10:00Z"),
     )
 }

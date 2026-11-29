@@ -16,12 +16,12 @@ import androidx.compose.ui.unit.dp
 import com.iwankurnia.weather.model.SampleData
 import com.iwankurnia.weather.model.WeatherSnapshot
 import com.iwankurnia.weather.ui.background.CardColours
-import com.iwankurnia.weather.ui.background.cardTint
+import com.iwankurnia.weather.ui.background.cardColours
 import com.iwankurnia.weather.ui.theme.WeatherText
 import com.iwankurnia.weather.ui.theme.WeatherTheme
 import java.time.ZoneId
 
-/** "Updated hh:mm · Weather: BMKG · Open-Meteo.com · Air quality: WAQI" in a small pill. */
+/** "Updated hh:mm · Weather: Open-Meteo.com · Air quality: WAQI" in a small pill. */
 @Composable
 internal fun CreditsLine(
     snapshot: WeatherSnapshot,
@@ -47,5 +47,5 @@ internal fun CreditsLine(
 @Composable
 private fun CreditsLinePreview() = WeatherTheme {
     val s = SampleData.dayPartlyCloudy
-    CreditsLine(s, cardTint(s.now.condition, s.now.isDay), zone = ZoneId.of("Asia/Jakarta"))
+    CreditsLine(s, cardColours(s.now.condition, s.now.isDay), zone = ZoneId.of("Asia/Jakarta"))
 }

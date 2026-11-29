@@ -1,8 +1,11 @@
 package com.iwankurnia.weather.ui.main
 
+import com.iwankurnia.weather.ui.windSpeed
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -18,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.Role
+import com.iwankurnia.weather.ui.detail.DetailKind
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Info
@@ -32,7 +37,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -51,7 +62,7 @@ import com.iwankurnia.weather.model.AirQuality
 import com.iwankurnia.weather.model.SampleData
 import com.iwankurnia.weather.model.WeatherSnapshot
 import com.iwankurnia.weather.ui.background.CardColours
-import com.iwankurnia.weather.ui.background.cardTint
+import com.iwankurnia.weather.ui.background.cardColours
 import com.iwankurnia.weather.ui.theme.WeatherShapes
 import com.iwankurnia.weather.ui.theme.WeatherText
 import com.iwankurnia.weather.ui.theme.WeatherTheme
@@ -59,29 +70,38 @@ import java.time.Duration
 import java.time.LocalTime
 import kotlin.math.roundToInt
 
-/** The "Details" section: six tiles, two per row. [nowTime] places the sun on its arc. */
+/**
+ * The "Details" section: six tiles, two per row. [nowTime] places the sun on its arc. Tapping a
+ * tile calls [onOpen] with its detail sheet.
+ */
 @Composable
 internal fun DetailTiles(
     snapshot: WeatherSnapshot,
     nowTime: LocalTime,
     colours: CardColours,
     modifier: Modifier = Modifier,
+    onOpen: ((DetailKind) -> Unit)? = null,
 ) {
     val details = snapshot.details
+    fun Modifier.opens(kind: DetailKind): Modifier = if (onOpen == null) {
+        this
+    } else {
+        clip(RoundedCornerShape(28.dp)).clickable(role = Role.Button, onClickLabel = "Show details") { onOpen(kind) }
+    }
     Column(modifier.fillMaxWidth()) {
         SectionHeader(Icons.Rounded.Info, "Details", colours.onSky)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TileRow(
-                { UvTile(details.uvIndex, snapshot.now.isDay, colours, it) },
-                { AirTile(snapshot.air, colours, it) },
+                { UvTile(details.uvIndex, snapshot.now.isDay, colours, it.opens(DetailKind.UV)) },
+                { AirTile(snapshot.air, colours, it.opens(DetailKind.AIR)) },
             )
             TileRow(
-                { HumidityTile(snapshot.now.humidityPct, details.dewPointC, colours, it) },
-                { WindTile(snapshot.now.windKmh, snapshot.now.windFromDeg, details.gustKmh, colours, it) },
+                { HumidityTile(snapshot.now.humidityPct, details.dewPointC, colours, it.opens(DetailKind.HUMIDITY)) },
+                { WindTile(snapshot.now.windKmh, snapshot.now.windFromDeg, details.gustKmh, colours, it.opens(DetailKind.WIND)) },
             )
             TileRow(
-                { RainfallTile(details.rainLast24hMm, details.rainTomorrowMm, colours, it) },
-                { SunTile(details.sunrise, details.sunset, nowTime, colours, it) },
+                { RainfallTile(details.rainLast24hMm, details.rainTomorrowMm, colours, it.opens(DetailKind.RAINFALL)) },
+                { SunTile(details.sunrise, details.sunset, nowTime, colours, it.opens(DetailKind.SUN)) },
             )
         }
     }
@@ -125,12 +145,22 @@ private fun Tile(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(icon, contentDescription = null, tint = colours.subtle, modifier = Modifier.size(15.dp))
-                Text(label, style = WeatherText.tileLabel, color = colours.subtle)
+                // The tag keeps its full width; the label gives way first and ends in "…".
+                Text(
+                    text = label,
+                    style = WeatherText.tileLabel,
+                    color = colours.subtle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
                 if (tag != null) {
                     Text(
                         text = tag,
                         style = WeatherText.smallStrong,
                         color = colours.onContainer,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .clip(RoundedCornerShape(percent = 50))
                             .background(colours.container)
@@ -198,7 +228,7 @@ private fun AirTile(air: AirQuality?, colours: CardColours, modifier: Modifier) 
 }
 
 /** Badge colours by AQI category, from green to maroon. */
-private fun aqiColours(aqi: Int): Pair<Color, Color> = when {
+internal fun aqiColours(aqi: Int): Pair<Color, Color> = when {
     aqi <= 50 -> Color(0xFFBDEBC4) to Color(0xFF00391A)
     aqi <= 100 -> Color(0xFFFFE08A) to Color(0xFF3B2F00)
     aqi <= 150 -> Color(0xFFFFCFA3) to Color(0xFF4A2500)
@@ -215,15 +245,28 @@ private fun HumidityTile(humidityPct: Int, dewPointC: Double?, colours: CardColo
         colours,
         modifier,
         behind = {
-            Box(
+            // The humidity level as a soft, low-contrast wash from the bottom: its top edge fades
+            // in over 28 dp, so no hard line ever cuts through the text above it.
+            val level = humidityPct.coerceIn(0, 100) / 100f
+            val wash = colours.container.copy(alpha = 0.65f)
+            Spacer(
                 Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .fillMaxHeight(humidityPct.coerceIn(0, 100) / 100f)
-                    .background(
-                        colours.container.copy(alpha = 0.7f),
-                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-                    ),
+                    .matchParentSize()
+                    .drawBehind {
+                        val top = size.height * (1f - level)
+                        val fade = 28.dp.toPx()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to wash.copy(alpha = 0f),
+                                1f to wash,
+                                startY = top,
+                                endY = top + fade,
+                                tileMode = TileMode.Clamp,
+                            ),
+                            topLeft = Offset(0f, top),
+                            size = Size(size.width, size.height - top),
+                        )
+                    },
             )
         },
     ) {
@@ -236,6 +279,7 @@ private fun HumidityTile(humidityPct: Int, dewPointC: Double?, colours: CardColo
 private fun WindTile(windKmh: Double, fromDeg: Int, gustKmh: Double?, colours: CardColours, modifier: Modifier) {
     Tile(Icons.Rounded.Air, "Wind", colours, modifier) {
         val from = compassPoint(fromDeg)
+        val calm = windKmh < 1.0
         Box(
             modifier = Modifier
                 .padding(top = 2.dp, bottom = 6.dp)
@@ -243,20 +287,25 @@ private fun WindTile(windKmh: Double, fromDeg: Int, gustKmh: Double?, colours: C
                 .border(3.dp, colours.container, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            // The arrow points where the wind blows to, the opposite of where it comes from.
-            Icon(
-                imageVector = Icons.Rounded.Navigation,
-                contentDescription = "Wind from $from",
-                tint = colours.primary,
-                modifier = Modifier
-                    .size(26.dp)
-                    .rotate((fromDeg + 180) % 360f),
-            )
+            if (calm) {
+                // No direction when there's no wind: a still dot instead of an arrow.
+                Box(Modifier.size(10.dp).clip(CircleShape).background(colours.primary))
+            } else {
+                // The arrow points where the wind blows to, the opposite of where it comes from.
+                Icon(
+                    imageVector = Icons.Rounded.Navigation,
+                    contentDescription = "Wind from $from",
+                    tint = colours.primary,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .rotate((fromDeg + 180) % 360f),
+                )
+            }
         }
-        val speed = windKmh.roundToInt()
+        // Calm comes from the airport; the models' gusts would contradict it, so they're left out.
         val text = buildString {
-            append(if (speed < 1) "Calm" else "$speed km/h from $from")
-            if (gustKmh != null) append("\nGusts ${gustKmh.roundToInt()} km/h")
+            append(if (calm) "Calm" else "${windSpeed(windKmh)} from $from")
+            if (gustKmh != null && !calm) append("\nGusts ${windSpeed(gustKmh)}")
         }
         SmallText(text, colours)
     }
@@ -337,12 +386,12 @@ private fun SunArc(progress: Float?, colours: CardColours) {
 @Composable
 private fun DetailTilesDayPreview() = WeatherTheme {
     val s = SampleData.dayPartlyCloudy
-    DetailTiles(s, LocalTime.of(12, 41), cardTint(s.now.condition, s.now.isDay))
+    DetailTiles(s, LocalTime.of(12, 41), cardColours(s.now.condition, s.now.isDay))
 }
 
 @Preview(widthDp = 380, backgroundColor = 0xFF18222E, showBackground = true)
 @Composable
 private fun DetailTilesNightPreview() = WeatherTheme {
     val s = SampleData.nightRain
-    DetailTiles(s, LocalTime.of(21, 15), cardTint(s.now.condition, s.now.isDay))
+    DetailTiles(s, LocalTime.of(21, 15), cardColours(s.now.condition, s.now.isDay))
 }

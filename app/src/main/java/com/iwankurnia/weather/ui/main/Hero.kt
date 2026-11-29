@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.iwankurnia.weather.model.Now
 import com.iwankurnia.weather.model.SampleData
 import com.iwankurnia.weather.ui.background.CardColours
-import com.iwankurnia.weather.ui.background.cardTint
+import com.iwankurnia.weather.ui.background.cardColours
 import com.iwankurnia.weather.ui.icons.conditionLabel
 import com.iwankurnia.weather.ui.icons.weatherIconRes
 import com.iwankurnia.weather.ui.theme.WeatherShapes
@@ -97,5 +97,5 @@ internal fun FeelsLikeBadge(feelsLikeC: Double, colours: CardColours, modifier: 
 @Composable
 private fun HeroDayPreview() = WeatherTheme {
     val s = SampleData.dayPartlyCloudy
-    Hero(s.now, s.todayHighC, s.todayLowC, cardTint(s.now.condition, s.now.isDay))
+    Hero(s.now, s.todayHighC, s.todayLowC, cardColours(s.now.condition, s.now.isDay))
 }

@@ -1,11 +1,9 @@
 package com.iwankurnia.weather.data
 
-import com.iwankurnia.weather.data.source.BmkgForecast
-import com.iwankurnia.weather.data.source.BmkgStep
-import com.iwankurnia.weather.data.source.Kelurahan
+import com.iwankurnia.weather.data.source.MetarReport
 import com.iwankurnia.weather.data.source.OpenMeteoForecast
 import com.iwankurnia.weather.model.AirQuality
-import com.iwankurnia.weather.model.DataSource
+import com.iwankurnia.weather.model.Condition
 import com.iwankurnia.weather.model.Place
 import com.iwankurnia.weather.model.SampleData
 import com.iwankurnia.weather.model.WeatherSnapshot
@@ -14,12 +12,10 @@ import java.io.IOException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -40,21 +36,20 @@ class DefaultWeatherRepositoryTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private val kemayoran = Kelurahan("31.71.03.1001", "Kemayoran", "Kemayoran", -6.1617, 106.8560)
     private val here = GeoPoint(-6.1620, 106.8562)
-    private val bmkgForecast = BmkgForecast(
-        "Kemayoran", "Kemayoran", -6.1617, 106.8560,
-        listOf(BmkgStep(LocalDateTime.of(2026, 11, 1, 13, 0), 33.0, 70, 1, 10.0, 315, 0.0)),
-    )
-    private val omForecast = OpenMeteoForecast(emptyList(), emptyList(), modelledUsAqi = 163)
+    private val omForecast = OpenMeteoForecast("Asia/Jakarta", emptyList(), emptyList(), modelledUsAqi = 163)
     private val station = AirQuality(156, "Jakarta Selatan", "Ministry of Environment", modelled = false)
+    private val report = MetarReport(
+        "WIHH", "Jakarta/Halim", -6.27, 106.89, Instant.parse("2026-11-01T05:30:00Z"), 33.0, 25.0,
+        200, 7.4, null, 8.0, Condition.CLOUDY, 12.0,
+    )
+    private val bandung = PlaceTarget.Saved("b1", "Bandung", -6.9175, 107.6191)
 
     private lateinit var clock: MutableClock
     private lateinit var location: FakeLocation
     private lateinit var namer: FakeNamer
-    private lateinit var index: FakeIndex
-    private lateinit var bmkg: FakeBmkg
     private lateinit var openMeteo: FakeOpenMeteo
+    private lateinit var metar: FakeObservations
     private lateinit var air: FakeAir
     private lateinit var cache: SnapshotCache
     private lateinit var merge: RecordingMerge
@@ -65,23 +60,21 @@ class DefaultWeatherRepositoryTest {
         clock = MutableClock(Instant.parse("2026-11-01T05:40:00Z"))
         location = FakeLocation(here)
         namer = FakeNamer("Kemayoran")
-        index = FakeIndex(kemayoran)
-        bmkg = FakeBmkg(bmkgForecast)
         openMeteo = FakeOpenMeteo(omForecast)
+        metar = FakeObservations(report)
         air = FakeAir(station)
         cache = SnapshotCache(File(tmp.root, "cache.json"))
         merge = RecordingMerge()
     }
 
-    /** Runs on the test scheduler by default, so BMKG delays and timeouts use virtual time. */
+    /** Runs on the test scheduler by default, so delays and timeouts use virtual time. */
     private fun TestScope.repository(
         dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
     ) = DefaultWeatherRepository(
         location = location,
         areaNamer = namer,
-        kelurahan = index,
-        bmkg = bmkg,
         openMeteo = openMeteo,
+        observations = metar,
         air = air,
         cache = cache,
         merge = merge::invoke,
@@ -91,232 +84,93 @@ class DefaultWeatherRepositoryTest {
     )
 
     @Test
-    fun repository_bmkgInsideCoverage() = runTest {
+    fun repository_currentLocation_mergesEverySource() = runTest {
         val result = repository().load(forceRefresh = true)
 
-        assertEquals(listOf("31.71.03.1001"), bmkg.calls)
         assertTrue(result is LoadResult.Fresh)
         val snapshot = (result as LoadResult.Fresh).snapshot
-        assertEquals(DataSource.BMKG, snapshot.source)
-        assertEquals("Kemayoran", snapshot.place.areaName)
-        assertEquals("31.71.03.1001", snapshot.place.kelurahanCode)
-        assertSame(bmkgForecast, merge.last.bmkg)
-        assertEquals(LocalDateTime.of(2026, 11, 1, 12, 40), merge.last.now)
+        assertEquals(Place("Kemayoran", here.latitude, here.longitude, "Asia/Jakarta"), merge.last.place)
+        assertSame(omForecast, merge.last.om)
+        assertSame(report, merge.last.metar)
+        assertEquals(station, merge.last.air)
         assertEquals(clock.instant(), merge.last.fetchedAt)
+        assertEquals(listOf(here), metar.calls)
         assertEquals(snapshot, cache.snapshot())
     }
 
     @Test
-    fun repository_outsideCoverage_usesOpenMeteo() = runTest {
-        index.result = null
-        location.point = GeoPoint(-6.9175, 107.6191)
-        namer.result = "Bandung"
-
-        val result = repository().load(forceRefresh = true)
-
-        assertTrue(bmkg.calls.isEmpty())
-        assertNull(merge.last.bmkg)
-        assertTrue(result is LoadResult.Fresh)
-        val snapshot = (result as LoadResult.Fresh).snapshot
-        assertEquals(DataSource.OPEN_METEO, snapshot.source)
-        assertEquals("Bandung", snapshot.place.areaName)
-        assertNull(snapshot.place.kelurahanCode)
-    }
-
-    @Test
-    fun repository_bmkgFails_fallsBack() = runTest {
-        bmkg.failure = IOException("BMKG down")
-
-        val result = repository().load(forceRefresh = true)
-
-        assertEquals(1, bmkg.calls.size)
-        assertNull(merge.last.bmkg)
-        assertTrue(result is LoadResult.Fresh)
-    }
-
-    @Test
-    fun repository_bmkgNoSteps_fallsBack() = runTest {
-        bmkg.forecast = bmkgForecast.copy(steps = emptyList())
+    fun repository_timeZoneComesFromOpenMeteo() = runTest {
+        openMeteo.forecast = omForecast.copy(zoneId = "Asia/Tokyo")
+        location.point = GeoPoint(35.6895, 139.6917)
+        namer.result = "Shinjuku"
 
         repository().load(forceRefresh = true)
 
-        assertNull(merge.last.bmkg)
+        assertEquals("Asia/Tokyo", merge.last.place.zoneId)
+        assertEquals("Shinjuku", merge.last.place.areaName)
     }
 
     @Test
-    fun repository_bmkgFails_skipsBmkgFor15Minutes() = runTest {
-        bmkg.failure = IOException("BMKG down")
-        val repo = repository()
-        repo.load(forceRefresh = true)
-        clock.advance(Duration.ofMinutes(14))
+    fun repository_savedPlace_usesItsCoordinatesAndNameAndOwnCache() = runTest {
+        location.point = null
+        namer.result = "Should not be used"
 
-        repo.load(forceRefresh = true)
-
-        assertEquals(1, bmkg.calls.size)
-        assertNull(merge.last.bmkg)
-        assertEquals(2, openMeteo.calls)
-
-        clock.advance(Duration.ofMinutes(2))
-        repo.load(forceRefresh = true)
-
-        assertEquals(2, bmkg.calls.size)
-    }
-
-    @Test
-    fun repository_bmkgNoSteps_skipsBmkgFor15Minutes() = runTest {
-        bmkg.forecast = bmkgForecast.copy(steps = emptyList())
-        val repo = repository()
-        repo.load(forceRefresh = true)
-        clock.advance(Duration.ofMinutes(5))
-
-        repo.load(forceRefresh = true)
-
-        assertEquals(1, bmkg.calls.size)
-    }
-
-    @Test
-    fun repository_bmkgFails_reusesCachedForecastUnder6Hours() = runTest {
-        val repo = repository()
-        repo.load(forceRefresh = true)
-        clock.advance(Duration.ofMinutes(90))
-        bmkg.failure = IOException("BMKG down")
-
-        repo.load(forceRefresh = true)
-
-        assertEquals(2, bmkg.calls.size)
-        assertEquals(bmkgForecast, merge.last.bmkg)
-
-        // Inside the 15-minute back-off: no BMKG call, and still the cached forecast.
-        clock.advance(Duration.ofMinutes(10))
-        repo.load(forceRefresh = true)
-
-        assertEquals(2, bmkg.calls.size)
-        assertEquals(bmkgForecast, merge.last.bmkg)
-    }
-
-    @Test
-    fun repository_bmkgFails_dropsCachedForecastOver6Hours() = runTest {
-        val repo = repository()
-        repo.load(forceRefresh = true)
-        clock.advance(Duration.ofHours(6).plusMinutes(1))
-        bmkg.failure = IOException("BMKG down")
-
-        repo.load(forceRefresh = true)
-
-        assertEquals(2, bmkg.calls.size)
-        assertNull(merge.last.bmkg)
-    }
-
-    @Test
-    fun repository_bmkgFails_ignoresCachedForecastForOtherKelurahan() = runTest {
-        val repo = repository()
-        repo.load(forceRefresh = true)
-        index.result = kemayoran.copy(code = "31.71.03.1002")
-        bmkg.failure = IOException("BMKG down")
-        clock.advance(Duration.ofMinutes(10))
-
-        repo.load(forceRefresh = true)
-
-        assertNull(merge.last.bmkg)
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class) // currentTime
-    @Test
-    fun repository_bmkgSlow_mergesWithoutItAfter6Seconds() = runTest {
-        bmkg.delayMillis = 20_000
-        val repo = repository()
-
-        val result = repo.load(forceRefresh = true)
+        val result = repository().load(bandung, forceRefresh = true)
 
         assertTrue(result is LoadResult.Fresh)
-        assertNull(merge.last.bmkg)
-        assertEquals(6_000L, currentTime)
-
-        // A timeout counts as a failure, so the next fetch doesn't wait on BMKG again.
-        clock.advance(Duration.ofMinutes(5))
-        repo.load(forceRefresh = true)
-        assertEquals(1, bmkg.calls.size)
+        assertEquals(Place("Bandung", -6.9175, 107.6191, "Asia/Jakarta"), merge.last.place)
+        assertEquals(listOf(GeoPoint(-6.9175, 107.6191)), metar.calls)
+        assertEquals((result as LoadResult.Fresh).snapshot, cache.snapshot(bandung.key))
+        assertNull(cache.snapshot())
+        assertEquals(result.snapshot, repository().cached(bandung))
     }
 
     @Test
-    fun repository_waqiMissing_usesModelledAir() = runTest {
+    fun repository_stationOrAirFailing_isLeftOut() = runTest {
+        metar.failure = IOException("AWC down")
         air.result = null
 
         val result = repository().load(forceRefresh = true)
 
-        assertNull(merge.last.air)
-        assertSame(omForecast, merge.last.om)
         assertTrue(result is LoadResult.Fresh)
+        assertNull(merge.last.metar)
+        assertNull(merge.last.air)
     }
 
     @Test
-    fun repository_bmkgThrottled() = runTest {
-        val repo = repository()
-        repo.load(forceRefresh = true)
-        clock.advance(Duration.ofMinutes(45))
+    fun repository_slowStation_isLeftOutAfter6Seconds() = runTest {
+        metar.delayMillis = 30_000
 
-        repo.load(forceRefresh = true)
+        val result = repository().load(forceRefresh = true)
 
-        assertEquals(1, bmkg.calls.size)
-        assertEquals(2, merge.calls.size)
-        // Reused from the cache file, so an equal copy rather than the same instance.
-        assertEquals(bmkgForecast, merge.last.bmkg)
-        assertEquals(2, openMeteo.calls)
-    }
-
-    @Test
-    fun repository_bmkgThrottleExpires_after60Minutes() = runTest {
-        val repo = repository()
-        repo.load(forceRefresh = true)
-        clock.advance(Duration.ofMinutes(61))
-
-        repo.load(forceRefresh = true)
-
-        assertEquals(2, bmkg.calls.size)
-    }
-
-    @Test
-    fun repository_bmkgThrottle_ignoresOtherKelurahan() = runTest {
-        val repo = repository()
-        repo.load(forceRefresh = true)
-        index.result = kemayoran.copy(code = "31.71.03.1002")
-        clock.advance(Duration.ofMinutes(10))
-
-        repo.load(forceRefresh = true)
-
-        assertEquals(listOf("31.71.03.1001", "31.71.03.1002"), bmkg.calls)
+        assertTrue(result is LoadResult.Fresh)
+        assertNull(merge.last.metar)
+        assertTrue("took ${currentTime} ms", currentTime in 6_000..7_000)
     }
 
     @Test
     fun repository_offlineWithCache_returnsStale() = runTest {
         val repo = repository()
-        val first = (repo.load(forceRefresh = true) as LoadResult.Fresh).snapshot
+        repo.load(forceRefresh = true)
         openMeteo.failure = IOException("offline")
         clock.advance(Duration.ofMinutes(30))
 
         val result = repo.load(forceRefresh = true)
 
         assertTrue(result is LoadResult.Stale)
-        assertEquals(first, (result as LoadResult.Stale).snapshot)
+        assertEquals(cache.snapshot(), (result as LoadResult.Stale).snapshot)
     }
 
     @Test
     fun repository_firstFetchFails_returnsError() = runTest {
         openMeteo.failure = IOException("offline")
-
-        val result = repository().load(forceRefresh = true)
-
-        assertTrue(result is LoadResult.Failed)
-        assertNull(cache.snapshot())
+        assertTrue(repository().load(forceRefresh = true) is LoadResult.Failed)
     }
 
     @Test
     fun repository_mergeThrows_returnsError() = runTest {
-        merge.failure = IllegalStateException("bad data")
-
-        val result = repository().load(forceRefresh = true)
-
-        assertTrue(result is LoadResult.Failed)
+        merge.failure = IllegalArgumentException("No forecast hours to merge")
+        assertTrue(repository().load(forceRefresh = true) is LoadResult.Failed)
     }
 
     @Test
@@ -324,44 +178,32 @@ class DefaultWeatherRepositoryTest {
         location.point = null
         permissionGranted = false
 
-        val result = repository().load(forceRefresh = true)
-
-        assertEquals(LoadResult.NoLocation(permissionDenied = true), result)
+        assertEquals(LoadResult.NoLocation(permissionDenied = true), repository().load(forceRefresh = true))
         assertEquals(0, openMeteo.calls)
     }
 
     @Test
     fun repository_permissionButNoFix_returnsNoLocationNotDenied() = runTest {
         location.point = null
-
-        val result = repository().load(forceRefresh = true)
-
-        assertEquals(LoadResult.NoLocation(permissionDenied = false), result)
-        assertEquals(0, openMeteo.calls)
+        assertEquals(LoadResult.NoLocation(permissionDenied = false), repository().load(forceRefresh = true))
     }
 
     @Test
     fun repository_noLocationWithCache_usesCachedPlace() = runTest {
         val repo = repository()
         repo.load(forceRefresh = true)
-        location.point = null
-        location.failure = SecurityException("background location refused")
+        location.failure = SecurityException("no background access")
         clock.advance(Duration.ofMinutes(30))
 
         val result = repo.load(forceRefresh = true)
 
         assertTrue(result is LoadResult.Fresh)
-        assertEquals(here.latitude, merge.last.place.latitude, 0.0)
-        assertEquals(here.longitude, merge.last.place.longitude, 0.0)
+        assertEquals(here.latitude, merge.last.place.latitude, 1e-9)
     }
 
     @Test
-    fun repository_areaName_fallsBackToKelurahanThenGeneric() = runTest {
-        namer.result = null
-        repository().load(forceRefresh = true)
-        assertEquals("Kemayoran", merge.last.place.areaName)
-
-        index.result = null
+    fun repository_areaName_fallsBackToGeneric() = runTest {
+        namer.result = "  "
         repository().load(forceRefresh = true)
         assertEquals("Your location", merge.last.place.areaName)
     }
@@ -370,39 +212,50 @@ class DefaultWeatherRepositoryTest {
     fun repository_notForced_reusesRecentSnapshot() = runTest {
         val repo = repository()
         repo.load(forceRefresh = true)
-        clock.advance(Duration.ofMinutes(2))
+        clock.advance(Duration.ofMinutes(4))
 
-        val result = repo.load(forceRefresh = false)
-
-        assertTrue(result is LoadResult.Fresh)
+        repo.load(forceRefresh = false)
         assertEquals(1, openMeteo.calls)
+
+        clock.advance(Duration.ofMinutes(2))
+        repo.load(forceRefresh = false)
+        assertEquals(2, openMeteo.calls)
     }
 
     @Test
     fun repository_cached_returnsLastSnapshot() = runTest {
         val repo = repository()
         assertNull(repo.cached())
-        val snapshot = (repo.load(forceRefresh = true) as LoadResult.Fresh).snapshot
-
-        assertEquals(snapshot, repo.cached())
+        val fresh = repo.load(forceRefresh = true) as LoadResult.Fresh
+        assertEquals(fresh.snapshot, repo.cached())
     }
 
     @Test
-    fun repository_parsesAndMergesOnGivenDispatcher() = runTest {
-        val worker = Executors.newSingleThreadExecutor { Thread(it, "repo-worker") }.asCoroutineDispatcher()
+    fun repository_mergesOnGivenDispatcher() = runTest {
+        val executor = Executors.newSingleThreadExecutor { Thread(it, "weather-worker") }
         try {
-            val repo = repository(worker)
-            repo.load(forceRefresh = true)
-
-            assertEquals("repo-worker", index.thread)
-            assertEquals("repo-worker", merge.thread)
-            assertTrue(repo.cached() != null)
+            repository(executor.asCoroutineDispatcher()).load(forceRefresh = true)
+            assertEquals("weather-worker", merge.thread)
         } finally {
-            worker.close()
+            executor.shutdown()
         }
     }
 
-    // --- fakes ---
+    @Test
+    fun repository_reusesTheLastAirportReportWhenAFetchMissesIt() = runTest {
+        val repo = repository()
+        repo.load(forceRefresh = true)
+        assertSame(report, merge.last.metar)
+
+        metar.result = null
+        clock.advance(Duration.ofMinutes(10))
+        repo.load(forceRefresh = true)
+        assertSame(report, merge.last.metar)
+
+        // Not for a place far from the station.
+        repo.load(bandung, forceRefresh = true)
+        assertNull(merge.last.metar)
+    }
 
     private class MutableClock(var now: Instant) : Clock() {
         override fun instant(): Instant = now
@@ -425,27 +278,6 @@ class DefaultWeatherRepositoryTest {
         override suspend fun name(lat: Double, lon: Double): String? = result
     }
 
-    private class FakeIndex(var result: Kelurahan?) : KelurahanIndex {
-        /** The thread of the last lookup. */
-        var thread: String? = null
-        override fun nearest(lat: Double, lon: Double, maxKm: Double): Kelurahan? {
-            thread = Thread.currentThread().name
-            return result
-        }
-    }
-
-    private class FakeBmkg(var forecast: BmkgForecast) : BmkgClient {
-        val calls = mutableListOf<String>()
-        var failure: Exception? = null
-        var delayMillis = 0L
-        override suspend fun forecast(adm4: String): BmkgForecast {
-            calls += adm4
-            if (delayMillis > 0) delay(delayMillis)
-            failure?.let { throw it }
-            return forecast
-        }
-    }
-
     private class FakeOpenMeteo(var forecast: OpenMeteoForecast) : OpenMeteoClient {
         var calls = 0
         var failure: Exception? = null
@@ -456,16 +288,27 @@ class DefaultWeatherRepositoryTest {
         }
     }
 
+    private class FakeObservations(var result: MetarReport?) : ObservationClient {
+        val calls = mutableListOf<GeoPoint>()
+        var failure: Exception? = null
+        var delayMillis = 0L
+        override suspend fun nearest(lat: Double, lon: Double): MetarReport? {
+            calls += GeoPoint(lat, lon)
+            if (delayMillis > 0) delay(delayMillis)
+            failure?.let { throw it }
+            return result
+        }
+    }
+
     private class FakeAir(var result: AirQuality?) : AirClient {
         override suspend fun nearest(lat: Double, lon: Double): AirQuality? = result
     }
 
     private data class MergeCall(
         val place: Place,
-        val bmkg: BmkgForecast?,
         val om: OpenMeteoForecast,
+        val metar: MetarReport?,
         val air: AirQuality?,
-        val now: LocalDateTime,
         val fetchedAt: Instant,
     )
 
@@ -480,21 +323,15 @@ class DefaultWeatherRepositoryTest {
 
         fun invoke(
             place: Place,
-            bmkg: BmkgForecast?,
             om: OpenMeteoForecast,
+            metar: MetarReport?,
             air: AirQuality?,
-            now: LocalDateTime,
             fetchedAt: Instant,
         ): WeatherSnapshot {
-            calls += MergeCall(place, bmkg, om, air, now, fetchedAt)
+            calls += MergeCall(place, om, metar, air, fetchedAt)
             thread = Thread.currentThread().name
             failure?.let { throw it }
-            return SampleData.dayPartlyCloudy.copy(
-                place = place,
-                source = if (bmkg != null) DataSource.BMKG else DataSource.OPEN_METEO,
-                air = air,
-                fetchedAt = fetchedAt,
-            )
+            return SampleData.dayPartlyCloudy.copy(place = place, air = air, fetchedAt = fetchedAt)
         }
     }
 }

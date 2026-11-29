@@ -11,6 +11,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -60,12 +68,11 @@ import androidx.compose.ui.unit.dp
 import com.iwankurnia.weather.R
 import com.iwankurnia.weather.model.Condition
 import com.iwankurnia.weather.ui.background.WeatherBackground
-import com.iwankurnia.weather.ui.background.cardTint
+import com.iwankurnia.weather.ui.background.cardColours
 import com.iwankurnia.weather.ui.theme.WeatherShapes
 import com.iwankurnia.weather.ui.theme.WeatherText
 import com.iwankurnia.weather.ui.theme.WeatherTheme
 import java.time.Instant
-import java.time.LocalTime
 import java.time.ZoneId
 
 /** First launch: why the app needs location. "Continue" asks for the permission. */
@@ -85,8 +92,8 @@ fun WelcomeScreen(onContinue: () -> Unit, modifier: Modifier = Modifier) {
             }
         },
         title = "Weather where you are",
-        text = "To show the weather for your current area, Weather needs your location. " +
-            "It is only used to fetch the forecast and never leaves your phone for anything else.",
+        text = "Weather needs your location to show the forecast for where you are. " +
+            "It’s used only to get the weather, nothing else.",
     ) {
         Button(onClick = onContinue, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) {
             Text("Continue", style = WeatherText.button)
@@ -100,8 +107,8 @@ fun LocationDeniedScreen(onOpenSettings: () -> Unit, onTryAgain: () -> Unit, mod
     PlainScreen(
         modifier = modifier,
         badge = { EmptyBadge(Icons.Rounded.LocationOff) },
-        title = "Location is off for Weather",
-        text = "Weather can’t tell where you are, so there’s nothing to show yet.",
+        title = "Weather can’t see your location",
+        text = "Location access isn’t allowed for Weather. Allow it in Settings to see the weather where you are.",
     ) {
         Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) {
             Text("Open settings", style = WeatherText.button)
@@ -149,25 +156,46 @@ fun ServiceErrorScreen(onTryAgain: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/** First load: a still partly-cloudy sky, a spinning cookie and placeholder cards. */
+/**
+ * First load: a still partly-cloudy sky, a spinning cookie and placeholder cards. [label] is
+ * the top bar's chip; a saved place's page shows its name there.
+ */
 @Composable
-fun LoadingScreen(modifier: Modifier = Modifier, isDay: Boolean = LocalTime.now(JakartaZone).hour in 6..17) {
-    val colours = cardTint(Condition.PARTLY_CLOUDY, isDay)
+fun LoadingScreen(
+    modifier: Modifier = Modifier,
+    isDay: Boolean = loadingIsDay(),
+    label: String = "Finding you…",
+    icon: ImageVector = Icons.Rounded.LocationSearching,
+    onOpenPlaces: (() -> Unit)? = null,
+) {
+    val colours = cardColours(Condition.PARTLY_CLOUDY, isDay)
+    // The placeholders breathe gently between two strengths of the real cards' colour.
+    val animate = animationsEnabled()
+    val shimmer = rememberInfiniteTransition(label = "skeleton")
+    val skeletonAlpha = shimmer.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.7f,
+        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+        label = "skeletonAlpha",
+    )
     Box(modifier.fillMaxSize()) {
         WeatherBackground(Condition.PARTLY_CLOUDY, isDay, Modifier.fillMaxSize())
         Column(
             Modifier
+                .align(Alignment.TopCenter)
+                .widthIn(max = MaxContentWidth + 24.dp)
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp),
         ) {
             TopBar(
-                label = "Finding you…",
-                icon = Icons.Rounded.LocationSearching,
+                label = label,
+                icon = icon,
                 isDay = isDay,
                 contentColour = colours.onSky,
                 onRefresh = null,
+                onOpenPlaces = onOpenPlaces,
             )
             Spacer(Modifier.height(110.dp))
             CookieLoader(
@@ -185,22 +213,25 @@ fun LoadingScreen(modifier: Modifier = Modifier, isDay: Boolean = LocalTime.now(
                     .padding(top = 18.dp),
             )
             Spacer(Modifier.height(70.dp))
-            Skeleton(110)
-            Skeleton(56)
-            Skeleton(56)
+            val alpha = { if (animate) skeletonAlpha.value else 0.55f }
+            Skeleton(110, colours.surface, alpha)
+            Skeleton(56, colours.surface, alpha)
+            Skeleton(56, colours.surface, alpha)
         }
     }
 }
 
+/** A placeholder card in the real cards' [colour], at [alpha] (read only while drawing). */
 @Composable
-private fun Skeleton(heightDp: Int) {
+private fun Skeleton(heightDp: Int, colour: Color, alpha: () -> Float) {
     Box(
         Modifier
             .padding(bottom = 8.dp)
             .fillMaxWidth()
             .height(heightDp.dp)
+            .graphicsLayer { this.alpha = alpha() }
             .clip(RoundedCornerShape(28.dp))
-            .background(Color.White.copy(alpha = 0.25f)),
+            .background(colour),
     )
 }
 
@@ -273,9 +304,49 @@ internal fun OfflineBanner(since: Instant, modifier: Modifier = Modifier, zone: 
     }
 }
 
+/**
+ * "Location access is off. Showing your last known location." above the hero of the
+ * current-location page when it shows weather without location access. "Allow" asks again (or
+ * opens the app's settings when the permission was refused for good).
+ */
+@Composable
+internal fun LocationOffBanner(onAllow: () -> Unit, modifier: Modifier = Modifier) {
+    val ink = Color(0xFF3B2F00)
+    Row(
+        modifier = modifier
+            .padding(top = 6.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFFFFF4D6))
+            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Icons.Rounded.LocationOff, contentDescription = null, tint = ink, modifier = Modifier.size(22.dp))
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("Location access is off") }
+                append("\nShowing your last known location.")
+            },
+            style = WeatherText.banner,
+            color = ink,
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 6.dp),
+        )
+        TextButton(onClick = onAllow, colors = ButtonDefaults.textButtonColors(contentColor = ink)) {
+            Text("Allow", style = WeatherText.button)
+        }
+    }
+}
+
 private val ButtonPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp)
 
-/** Shared layout of the plain screens: badge, title and text centred, buttons at the bottom. */
+/**
+ * Shared layout of the plain screens: badge, title and text centred in the space above the
+ * buttons, which sit at the bottom. Title and text break into balanced lines, so no word is
+ * left alone on the last line. Narrow on wide screens; scrolls when it doesn't fit (landscape).
+ */
 @Composable
 private fun PlainScreen(
     badge: @Composable () -> Unit,
@@ -285,33 +356,58 @@ private fun PlainScreen(
     buttons: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Column(
+    BoxWithConstraints(
         modifier
             .fillMaxSize()
             .background(scheme.surface)
-            .systemBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .systemBarsPadding(),
     ) {
         Column(
             modifier = Modifier
-                .weight(1f)
                 .fillMaxWidth()
-                .padding(top = 80.dp, start = 6.dp, end = 6.dp),
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            // Equal gaps above and below the text block: centred between the top and the buttons.
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            badge()
-            Text(
-                text = title,
-                style = WeatherText.stateTitle,
-                color = scheme.onSurface,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 18.dp, bottom = 8.dp),
+            Spacer(Modifier.height(0.dp))
+            Column(
+                modifier = Modifier
+                    .widthIn(max = PlainContentWidth)
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                badge()
+                Text(
+                    text = title,
+                    style = WeatherText.stateTitle.copy(lineBreak = LineBreak.Heading),
+                    color = scheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 18.dp, bottom = 8.dp),
+                )
+                Text(
+                    text = text,
+                    style = WeatherText.stateBody.copy(lineBreak = LineBreak.Heading),
+                    color = scheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .widthIn(max = PlainContentWidth)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = buttons,
             )
-            Text(text, style = WeatherText.stateBody, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = buttons)
     }
 }
+
+/** Widest the plain screens' text and buttons grow. */
+private val PlainContentWidth = 480.dp
 
 /** An icon in a primary-container cookie, for the empty states. */
 @Composable

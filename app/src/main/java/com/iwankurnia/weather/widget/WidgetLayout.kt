@@ -33,3 +33,28 @@ internal fun smallLayoutFor(widthDp: Float, heightDp: Float): SmallLayout = when
     widthDp >= 170f && heightDp >= 170f -> SmallLayout.ROOMY
     else -> SmallLayout.STANDARD
 }
+
+/*
+ * Small sizes. Every widget can be resized down to about one cell (40–50 dp), smaller than the
+ * one-row layouts were drawn for, so they shed parts in a fixed order rather than clip them.
+ */
+
+/** One-row layouts shorter than this (dp) tighten their padding and type so nothing is clipped. */
+private const val COMPACT_ROW_MAX_DP = 64f
+
+internal fun isCompactRow(heightDp: Float): Boolean = heightDp < COMPACT_ROW_MAX_DP
+
+/** The large widget's one-row layout keeps the "feels like" pill only where it fits beside the time. */
+internal fun largeRowShowsFeels(widthDp: Float): Boolean = widthDp >= 290f
+
+/** The scene widget's one-row layout has no icon, so its pill fits a little narrower. */
+internal fun sceneRowShowsFeels(widthDp: Float): Boolean = widthDp >= 250f
+
+/** The strip keeps the pill down to about two cells wide; the summary goes first ([stripShowsSummary]). */
+internal fun stripShowsFeels(widthDp: Float): Boolean = widthDp >= 200f
+
+/** The small widget's one-row layout swaps the pill for plain "Feels 39°" text when narrow. */
+internal fun smallRowFeelsAsPill(widthDp: Float): Boolean = widthDp >= 200f
+
+/** The small widget's one-cell layout drops the icon when too short for icon and temperature. */
+internal fun smallMiniShowsIcon(heightDp: Float): Boolean = heightDp >= 76f

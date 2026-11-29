@@ -1,7 +1,6 @@
 package com.iwankurnia.weather.data
 
-import com.iwankurnia.weather.data.source.BmkgForecast
-import com.iwankurnia.weather.data.source.Kelurahan
+import com.iwankurnia.weather.data.source.MetarReport
 import com.iwankurnia.weather.data.source.OpenMeteoForecast
 import com.iwankurnia.weather.model.AirQuality
 import com.iwankurnia.weather.model.Place
@@ -9,8 +8,6 @@ import com.iwankurnia.weather.model.WeatherSnapshot
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneId
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -24,37 +21,33 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Builds a snapshot from the sources; `SnapshotMerger::merge` in the app. */
 typealias SnapshotMerge = (
     place: Place,
-    bmkg: BmkgForecast?,
     om: OpenMeteoForecast,
+    metar: MetarReport?,
     air: AirQuality?,
-    now: LocalDateTime,
     fetchedAt: Instant,
 ) -> WeatherSnapshot
 
 /**
- * Adds location, caching and fallbacks around the source clients.
+ * Adds location, caching and fallbacks around the source clients, per [PlaceTarget].
  *
- * - Open-Meteo is required; when it fails the last snapshot comes back as [LoadResult.Stale],
- *   or [LoadResult.Failed] when there is none.
- * - BMKG is used inside coverage, at most once an hour ([BmkgThrottle]). A BMKG failure, a call
- *   slower than six seconds or an empty forecast hands over to Open-Meteo by passing `bmkg = null`
- *   to [merge], and BMKG is then left alone for 15 minutes. Meanwhile a cached BMKG forecast for
- *   the same kelurahan under six hours old is used rather than Open-Meteo.
- * - With no location fix (permission refused, no background access, or no fix yet) the last
- *   cached place is used; with neither, [LoadResult.NoLocation], saying whether permission is
- *   the reason.
+ * - Open-Meteo is required; when it fails the place's last snapshot comes back as
+ *   [LoadResult.Stale], or [LoadResult.Failed] when there is none.
+ * - The airport report and the air-quality station are optional; either failing, or taking
+ *   longer than [OPTIONAL_TIMEOUT_MS], just leaves it out.
+ * - For [PlaceTarget.Current] with no location fix (permission refused, no background access, or
+ *   no fix yet) the last cached place is used; with neither, [LoadResult.NoLocation], saying
+ *   whether permission is the reason. A saved place always has its coordinates.
+ * - The area name is the phone's address lookup for the current location, and the saved name
+ *   for a saved place. The time zone is the one Open-Meteo picked for the coordinates.
  * - `forceRefresh = false` returns a snapshot under five minutes old without fetching, so the
  *   app and a widget refresh landing together don't fetch twice.
- * - "Now" for [merge] is Asia/Jakarta wall-clock time, matching BMKG and Open-Meteo.
- * - Everything runs on [dispatcher], so parsing, merging and the first kelurahan lookup stay off
- *   the main thread.
+ * - Everything runs on [dispatcher], so parsing and merging stay off the main thread.
  */
 class DefaultWeatherRepository(
     private val location: LocationSource,
     private val areaNamer: AreaNamer,
-    private val kelurahan: KelurahanIndex,
-    private val bmkg: BmkgClient,
     private val openMeteo: OpenMeteoClient,
+    private val observations: ObservationClient,
     private val air: AirClient,
     private val cache: SnapshotCache,
     private val merge: SnapshotMerge,
@@ -63,28 +56,35 @@ class DefaultWeatherRepository(
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : WeatherRepository {
 
-    private val throttle = BmkgThrottle(clock)
-
-    /** While BMKG is failing, a cached forecast this young still beats Open-Meteo's. */
-    private val fallback = BmkgThrottle(clock, BMKG_FALLBACK_MAX_AGE)
     private val mutex = Mutex()
 
-    override suspend fun cached(): WeatherSnapshot? = withContext(dispatcher) { cache.snapshot() }
+    /**
+     * The last airport report fetched, reused when a later fetch misses it (slow or failed): the
+     * reports only change every half hour, and dropping it would flip "now" between the station
+     * and the models. The merger still checks it is fresh and close enough.
+     */
+    @Volatile
+    private var lastReport: MetarReport? = null
 
-    override suspend fun load(forceRefresh: Boolean): LoadResult = withContext(dispatcher) {
+    override suspend fun cached(target: PlaceTarget): WeatherSnapshot? =
+        withContext(dispatcher) { cache.snapshot(target.key) }
+
+    override suspend fun load(target: PlaceTarget, forceRefresh: Boolean): LoadResult = withContext(dispatcher) {
         mutex.withLock {
-            val previous = cache.snapshot()
+            val previous = cache.snapshot(target.key)
             if (!forceRefresh && previous != null && isWithin(previous.fetchedAt, RECENT)) {
                 return@withLock LoadResult.Fresh(previous)
             }
 
-            val point = attempt { location.current() }
-                ?: previous?.place?.let { GeoPoint(it.latitude, it.longitude) }
-                ?: return@withLock LoadResult.NoLocation(permissionDenied = !hasLocationPermission())
+            val point = when (target) {
+                is PlaceTarget.Saved -> GeoPoint(target.latitude, target.longitude)
+                PlaceTarget.Current -> attempt { location.current() }
+                    ?: previous?.place?.let { GeoPoint(it.latitude, it.longitude) }
+                    ?: return@withLock LoadResult.NoLocation(permissionDenied = !hasLocationPermission())
+            }
 
             try {
-                val snapshot = fetch(point)
-                LoadResult.Fresh(snapshot)
+                LoadResult.Fresh(fetch(target, point))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -97,48 +97,32 @@ class DefaultWeatherRepository(
         }
     }
 
-    private suspend fun fetch(point: GeoPoint): WeatherSnapshot = coroutineScope {
+    private suspend fun fetch(target: PlaceTarget, point: GeoPoint): WeatherSnapshot = coroutineScope {
         val lat = point.latitude
         val lon = point.longitude
-        val nearest = attempt { kelurahan.nearest(lat, lon) }
 
         val om = async { openMeteo.forecast(lat, lon) }
-        val station = async { attempt { air.nearest(lat, lon) } }
-        val name = async { attempt { areaNamer.name(lat, lon) } }
-        val fromBmkg = async { nearest?.let { bmkgFor(it) } }
+        val metar = async { withTimeoutOrNull(OPTIONAL_TIMEOUT_MS) { attempt { observations.nearest(lat, lon) } } }
+        val station = async { withTimeoutOrNull(OPTIONAL_TIMEOUT_MS) { attempt { air.nearest(lat, lon) } } }
+        val name = async {
+            when (target) {
+                is PlaceTarget.Saved -> target.name
+                PlaceTarget.Current -> attempt { areaNamer.name(lat, lon) }
+            }
+        }
 
         val forecast = om.await()
-        val bmkgOutcome = fromBmkg.await()
-        val areaName = name.await()?.takeIf { it.isNotBlank() } ?: nearest?.name ?: FALLBACK_AREA_NAME
-        val place = Place(areaName, lat, lon, nearest?.code)
-        val fetchedAt = clock.instant()
-        val now = LocalDateTime.ofInstant(fetchedAt, JAKARTA)
-
-        val snapshot = merge(place, bmkgOutcome?.forecast, forecast, station.await(), now, fetchedAt)
-        attempt { cache.save(snapshot, bmkgOutcome?.keep, bmkgOutcome?.failedAt) }
+        val areaName = name.await()?.takeIf { it.isNotBlank() } ?: FALLBACK_AREA_NAME
+        val place = Place(areaName, lat, lon, forecast.zoneId)
+        val report = metar.await()?.also { lastReport = it } ?: lastReport?.takeIf { it.isNear(lat, lon) }
+        val snapshot = merge(place, forecast, report, station.await(), clock.instant())
+        attempt { cache.save(target.key, snapshot) }
         snapshot
     }
 
-    /**
-     * The BMKG forecast for [nearest]: the cached one while under an hour old, otherwise a fresh
-     * one. A failure, a timeout or an empty forecast starts a [BMKG_RETRY_AFTER] back-off, during
-     * which BMKG isn't called and a cached forecast under [BMKG_FALLBACK_MAX_AGE] stands in.
-     */
-    private suspend fun bmkgFor(nearest: Kelurahan): BmkgOutcome {
-        val previous = attempt { cache.bmkg() }
-        val failedAt = attempt { cache.bmkgFailedAt() }
-        throttle.reusable(previous, nearest.code)?.let { return BmkgOutcome(it, previous, failedAt) }
-
-        if (failedAt != null && isWithin(failedAt, BMKG_RETRY_AFTER)) {
-            return BmkgOutcome(fallback.reusable(previous, nearest.code), previous, failedAt)
-        }
-
-        val fresh = withTimeoutOrNull(BMKG_TIMEOUT_MS) { attempt { bmkg.forecast(nearest.code) } }
-        if (fresh == null || fresh.steps.isEmpty()) {
-            return BmkgOutcome(fallback.reusable(previous, nearest.code), previous, clock.instant())
-        }
-        return BmkgOutcome(fresh, CachedBmkg(nearest.code, fresh, clock.instant()), failedAt = null)
-    }
+    /** Within [METAR_MAX_KM] of the point, so a report kept from one place is never used for another. */
+    private fun MetarReport.isNear(lat: Double, lon: Double): Boolean =
+        com.iwankurnia.weather.data.source.MetarParser.distanceKm(lat, lon, latitude, longitude) <= com.iwankurnia.weather.domain.METAR_MAX_KM
 
     /** True when [since] is in the past by less than [limit]; a clock that went backwards fails. */
     private fun isWithin(since: Instant, limit: Duration): Boolean {
@@ -155,22 +139,9 @@ class DefaultWeatherRepository(
         null
     }
 
-    /** What one fetch got from BMKG. */
-    private class BmkgOutcome(
-        /** For this merge; null hands over to Open-Meteo. */
-        val forecast: BmkgForecast?,
-        /** The BMKG forecast to keep in the cache. */
-        val keep: CachedBmkg?,
-        /** When BMKG last failed, or null after a success. */
-        val failedAt: Instant?,
-    )
-
     private companion object {
-        val JAKARTA: ZoneId = ZoneId.of("Asia/Jakarta")
         val RECENT: Duration = Duration.ofMinutes(5)
-        val BMKG_RETRY_AFTER: Duration = Duration.ofMinutes(15)
-        val BMKG_FALLBACK_MAX_AGE: Duration = Duration.ofHours(6)
-        const val BMKG_TIMEOUT_MS = 6_000L
+        const val OPTIONAL_TIMEOUT_MS = 6_000L
         const val FALLBACK_AREA_NAME = "Your location"
     }
 }

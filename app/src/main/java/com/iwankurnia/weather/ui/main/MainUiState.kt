@@ -1,9 +1,10 @@
 package com.iwankurnia.weather.ui.main
 
+import com.iwankurnia.weather.data.source.GeoResult
 import com.iwankurnia.weather.model.WeatherSnapshot
 import java.time.Instant
 
-/** Everything the main screen can show. */
+/** Everything one page of the main screen can show. */
 sealed interface MainUiState {
     /** First fetch in progress, nothing to show yet. */
     data object Loading : MainUiState
@@ -23,3 +24,24 @@ sealed interface MainUiState {
     /** Weather to show; [staleSince] is set when it is an old snapshot shown offline. */
     data class Ready(val snapshot: WeatherSnapshot, val staleSince: Instant?) : MainUiState
 }
+
+/** The place search on the Places screen. */
+sealed interface SearchUi {
+    /** Nothing typed yet, or under two characters. */
+    data object Idle : SearchUi
+
+    data object Searching : SearchUi
+
+    data class Results(val results: List<GeoResult>) : SearchUi
+
+    data object NoResults : SearchUi
+
+    /** The search service couldn't be reached. */
+    data object Failed : SearchUi
+}
+
+/**
+ * A search result opened in the preview sheet. [placeId] is the id its weather was loaded
+ * under; Add keeps it, so the cached weather carries over to the new page.
+ */
+data class PreviewUi(val result: GeoResult, val placeId: String, val state: MainUiState)

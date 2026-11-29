@@ -123,6 +123,8 @@ The widget always shows the phone's current area, even when the app hasn't been 
 
 ## Data sources (Iwan's decision, 2026-11-01)
 
+> **Superseded on 2026-11-29.** BMKG and the Jakarta-only time zone were replaced by a worldwide Open-Meteo blend with airport readings for "now". See [2026-11-29-worldwide-accuracy-design.md](2026-11-29-worldwide-accuracy-design.md). This section is kept as the record of the first version.
+
 Chosen to fit Jakarta best: Indonesia's own weather agency first, with free global data filling the gaps and real station readings for air quality.
 
 | What | Source | Notes |

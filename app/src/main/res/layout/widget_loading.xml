@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Shown by the launcher before the widget's first picture arrives (just placed, or after an
+    app update or restart): an empty card in the system surface colour, the widget's own shape,
+    instead of Glance's grey "Loading" box.
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_preview_card" />

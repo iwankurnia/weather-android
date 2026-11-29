@@ -21,15 +21,16 @@ import com.iwankurnia.weather.ui.main.MainUiState
 import com.iwankurnia.weather.ui.main.MainViewModel
 import com.iwankurnia.weather.ui.main.WeatherRoute
 import com.iwankurnia.weather.widget.WidgetUpdater
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 
 /**
  * Hosts the main screen. Location flow: first launch shows the welcome screen; "Continue" asks for
  * location; a refusal shows the location-refused screen, which recovers when the user returns
- * from settings with access granted. With access but no fix (location turned off), the
- * can't-find-you screen links to the location settings and retries on return.
+ * from settings with access granted. Weather shown without access (the last known place) carries
+ * a banner whose "Allow" asks again. With access but no fix (location turned off), the
+ * can't-find-you screen links to the location settings and retries on return. Saved places
+ * never need location. The widgets follow the place last shown, so they are redrawn whenever
+ * that place changes or gets new weather.
  */
 class MainActivity : ComponentActivity() {
 
@@ -37,13 +38,21 @@ class MainActivity : ComponentActivity() {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                MainViewModel((application as WeatherApplication).weatherRepository) as T
+                (application as WeatherApplication).graph.let { graph ->
+                    MainViewModel(graph.weatherRepository, graph.placesStore, graph.placeSearch)
+                } as T
         }
     }
 
     private val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         markLocationAsked()
-        if (results.values.any { it }) viewModel.refresh(force = true) else viewModel.showLocationDenied()
+        val granted = results.values.any { it }
+        viewModel.onLocationPermission(granted)
+        // Refused from the banner over the last known place's weather: keep showing it.
+        when {
+            granted -> viewModel.refresh(force = true)
+            viewModel.state.value !is MainUiState.Ready -> viewModel.showLocationDenied()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,11 +62,12 @@ class MainActivity : ComponentActivity() {
         viewModel.start(hasLocation = hasLocation(), locationAsked = locationAsked())
         if (hasAnyWidget()) WidgetUpdater.schedule(applicationContext)
 
-        // Every fresh snapshot is also saved to the cache, so redraw the widgets from it.
+        // Every fresh snapshot is also saved to the cache, so redraw the widgets from it; likewise
+        // when another place comes on screen, since the widgets follow it.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.state.filterIsInstance<MainUiState.Ready>().distinctUntilChanged().collect {
-                    if (hasAnyWidget()) WidgetUpdater.updateAll(applicationContext)
+                viewModel.widgetRedraws.collect { redraws ->
+                    if (redraws > 0 && hasAnyWidget()) WidgetUpdater.updateAll(applicationContext)
                 }
             }
         }
@@ -65,12 +75,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             WeatherRoute(
                 viewModel = viewModel,
-                onRequestLocation = {
-                    askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                onRequestLocation = ::requestLocation,
+                onAllowLocation = {
+                    // Refused for good (asked before, no rationale offered): only settings can grant it.
+                    val refusedForGood = locationAsked() &&
+                        !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) &&
+                        !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    if (refusedForGood) openAppSettings() else requestLocation()
                 },
-                onOpenSettings = {
-                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
-                },
+                onOpenSettings = ::openAppSettings,
                 onOpenLocationSettings = {
                     startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                 },
@@ -80,12 +93,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Back from settings with access now granted, or with location now turned on.
+        com.iwankurnia.weather.ui.Units.refresh()
+        // Back from settings with access now granted, or with location now turned on. Weather
+        // shown for the last known place (location was off) is reloaded for where the phone is.
         val state = viewModel.state.value
+        val allowed = hasLocation()
+        val wasOff = viewModel.locationOff.value
+        viewModel.onLocationPermission(allowed)
         val retry = state is MainUiState.LocationUnavailable ||
-            (hasLocation() && (state is MainUiState.LocationDenied || state is MainUiState.Welcome))
+            (allowed && (state is MainUiState.LocationDenied || state is MainUiState.Welcome || wasOff))
         if (retry) viewModel.refresh(force = true)
     }
+
+    private fun requestLocation() =
+        askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+
+    private fun openAppSettings() =
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
 
     private fun hasLocation() = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         .any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }

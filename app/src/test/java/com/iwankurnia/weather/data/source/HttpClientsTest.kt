@@ -35,14 +35,24 @@ class HttpClientsTest {
     }
 
     @Test
-    fun bmkg_requestsKelurahanCode() = runTest {
+    fun metar_requestsBoxAroundPointAndPicksNearest() = runTest {
         val requested = mutableListOf<String>()
-        val client = BmkgHttpClient { url -> requested += url; fixture("bmkg_kemayoran.json") }
+        val client = MetarHttpClient { url -> requested += url; fixture("metar_jakarta.json") }
 
-        val forecast = client.forecast("31.71.03.1001")
+        // Central Jakarta: Halim (WIHH) is about 7 km away, Soekarno-Hatta (WIII) about 22 km.
+        val report = client.nearest(-6.2088, 106.8456)
 
-        assertEquals(17, forecast.steps.size)
-        assertEquals(listOf("https://api.bmkg.go.id/publik/prakiraan-cuaca?adm4=31.71.03.1001"), requested)
+        assertEquals("WIHH", report?.stationId)
+        val url = requested.single()
+        assertTrue(url, url.startsWith("https://aviationweather.gov/api/data/metar?bbox=-6.479,106.574,-5.939,107.117"))
+        assertTrue(url.endsWith("&format=json&hours=2"))
+    }
+
+    @Test
+    fun metar_failureOrNothingNear_returnsNull() = runTest {
+        assertNull(MetarHttpClient { throw java.io.IOException("offline") }.nearest(-6.2, 106.8))
+        assertNull(MetarHttpClient { "[]" }.nearest(-6.2, 106.8))
+        assertNull(MetarHttpClient { fixture("metar_jakarta.json") }.nearest(-7.0, 110.4))
     }
 
     @Test
@@ -51,7 +61,7 @@ class HttpClientsTest {
         val client = OpenMeteoHttpClient { url ->
             requested += url
             if (url.startsWith("https://air-quality-api.open-meteo.com/")) throw java.io.IOException("offline")
-            fixture("openmeteo_forecast.json")
+            fixture("openmeteo_multi_jakarta.json")
         }
 
         val forecast = client.forecast(-6.2297, 106.7997)
@@ -62,7 +72,11 @@ class HttpClientsTest {
         assertTrue(forecastUrl.contains("latitude=-6.2297&longitude=106.7997"))
         assertTrue(forecastUrl.contains("past_days=1"))
         assertTrue(forecastUrl.contains("forecast_days=10"))
-        assertTrue(forecastUrl.contains("timezone=Asia%2FJakarta"))
+        assertTrue(forecastUrl.contains("timezone=auto"))
+        assertTrue(forecastUrl.contains("models=best_match,ecmwf_ifs025,gfs_seamless,icon_seamless,jma_seamless"))
+        assertTrue(forecastUrl.contains("minutely_15=precipitation"))
+        assertTrue(forecastUrl.contains("precipitation_sum"))
+        assertEquals("Asia/Jakarta", forecast.zoneId)
         assertTrue(forecastUrl.contains("is_day"))
     }
 
@@ -71,13 +85,17 @@ class HttpClientsTest {
         val client = OpenMeteoHttpClient { url ->
             if (url.startsWith("https://air-quality-api.open-meteo.com/v1/air-quality?")) {
                 assertTrue(url.contains("current=us_aqi"))
-                fixture("openmeteo_air.json")
+                assertTrue(url.contains("hourly=us_aqi"))
+                assertTrue(url.contains("timezone=auto"))
+                fixture("openmeteo_air_hourly.json")
             } else {
-                fixture("openmeteo_forecast.json")
+                fixture("openmeteo_multi_jakarta.json")
             }
         }
 
-        assertEquals(163, client.forecast(-6.2297, 106.7997).modelledUsAqi)
+        val forecast = client.forecast(-6.2297, 106.7997)
+        assertEquals(150, forecast.modelledUsAqi)
+        assertEquals(120, forecast.hourlyAqi.size)
     }
 
     @Test(expected = java.io.IOException::class)
