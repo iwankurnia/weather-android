@@ -105,7 +105,11 @@ jobs:
           NAME: ${{ steps.version.outputs.name }}
           APK: ${{ steps.apk.outputs.path }}
         run: |
+          # The notes tools/release.sh committed for this version; generated notes only for an
+          # older tag that has none.
+          notes="docs/release-notes/$GITHUB_REF_NAME.md"
+          if [[ -s "$notes" ]]; then source=(--notes-file "$notes"); else source=(--generate-notes); fi
           gh release create "$GITHUB_REF_NAME" "$APK" \
             --verify-tag \
             --title "Weather $NAME" \
-            --generate-notes
+            "${source[@]}"
