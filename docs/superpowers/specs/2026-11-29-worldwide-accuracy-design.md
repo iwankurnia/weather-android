@@ -68,4 +68,4 @@ Layout: **A** from `mockups/detail-sheets.html` (Iwan's choice, 2026-11-29). It 
 
 - **Unit tests:** the blend (median, mode, ties, nulls, missing models), METAR parsing and its station correction with the fade, time zones (Jakarta, Tokyo, London across midnight), units, and the next-hour rain line.
 - **Emulator:** location set to Jakarta, Tokyo and London. The background, hours, sun arc, widgets and "Today" should be local and plausible.
-- **Ships as 1.1** through `tools/release.sh`, after Iwan has reviewed the diff.
+- **Shipped** as 1.1.5 on 2026-11-30, then renamed **Weather 2** (2.0.6) the same day at Iwan's request.
