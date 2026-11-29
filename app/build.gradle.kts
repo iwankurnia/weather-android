@@ -7,11 +7,14 @@ plugins {
 }
 
 // The WAQI token stays out of git: put `waqi.token=...` in local.properties.
+// `-PomitWaqiToken=true` builds without it; tools/build-apk.sh passes it, because public GitHub
+// release APKs must not carry the token (air quality then falls back to Open-Meteo).
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-val waqiToken = (localProps.getProperty("waqi.token") ?: "").trim()
+val omitWaqiToken = (findProperty("omitWaqiToken") as String?)?.toBoolean() == true
+val waqiToken = if (omitWaqiToken) "" else (localProps.getProperty("waqi.token") ?: "").trim()
 
 // Version lives in version.properties; tools/build-apk.sh bumps buildNumber before every build.
 val versionPropsFile = rootProject.file("version.properties")
