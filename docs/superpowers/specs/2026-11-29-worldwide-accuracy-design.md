@@ -53,16 +53,21 @@ Layout: **A** from `mockups/detail-sheets.html` (Iwan's choice, 2026-11-29). It 
 - **Light-surface icons.** On light cards, the forecast pills and 10-day rows use darker variants of the weather icons (`wx_*_onlight`). These have the same shapes, with darker clouds, moon and haze lines, because the white clouds disappeared on light surfaces.
 - **Slightly see-through cards** (70% opaque, `CARD_ALPHA`; first 88%, then more transparent at Iwan's request so cards blend with the sky in light and dark), so the weather behind shows faintly. This replaces the solid cards from the UI audit fix; the gaps between 10-day rows show the sky again to match. The pull-to-refresh disc stays solid.
 
-## App icon (Iwan's choice, 2026-11-30)
+## App icon
 
-- **Heat haze** (concept 2 of `mockups/app-icon-concepts.html`): a low sun with short rays over two haze waves.
-- **One family with the gallery app.** Both icons share a light flat ground from a shared palette: pale sky #E4F3FF here, warm white #FFF6EE for the gallery ("White + pale sky"). They also share:
-  - the palette: sun #FFD46B, coral #FF8A5C, sky #8FD3FF
-  - flat fills, with no gradients or outlines
-  - the same offset shadow (#8C5028 at 14%, shifted 1.5 / 2.5)
-  - a cookie-shaped sun. Here it is the top half of the app's 12-lobe "Sunny" cookie (depth 0.12); the gallery's is a 9-lobe one.
-- **Themed icon:** built from opacity steps (sun 100%, rays and top wave 65%, lower wave 40%).
-- **Files:** `res/drawable/ic_launcher_{background,foreground,monochrome}.xml`.
+**Current (Iwan approved, 2026-11-30, "Yes, roll out"):** one set for Files, Gallery, Weather and Music, drawn to sit with the phone's own icons.
+
+- A white circle with one bold glyph, a gradient from the top left, and a faint tinted shadow 1.6 units below.
+- Weather's glyph is a deep-blue cloud (#6EC6FF → #1663EE) in front of the family's 12-lobe cookie sun (#FFD91A → #FF8500).
+- **Themed icon:** the cloud is solid; the sun is at 55%.
+- **Source:** `docs/design/icon-2026-11/icons.py` in files-android (commit 639643f). Edit the script there, not the generated drawables.
+- **Files:** `res/drawable/ic_launcher_{background,foreground,monochrome}.xml`. `mipmap-anydpi/ic_launcher.xml` is unchanged.
+
+**Before (2.0.7 and earlier):** "Heat haze" (concept 2 of `mockups/app-icon-concepts.html`).
+
+- A pastel cookie half-sun with coral rays over two haze waves, on a pale sky #E4F3FF.
+- Flat fills.
+- The same offset shadow as the gallery's icon.
 
 ## Checks
 
